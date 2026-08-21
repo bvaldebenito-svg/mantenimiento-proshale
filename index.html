@@ -400,7 +400,7 @@ body {
 
     <!-- ══ CORRECTIVO: NUEVA SOLICITUD ══ -->
     <div class="screen" id="screenNuevaCor">
-      <button class="back-btn" onclick="showScreen('screenCorrectivo');navTo('correctivo')">← Volver</button>
+      <button class="back-btn" onclick="corDesdePreventivo=null;showScreen('screenCorrectivo');navTo('correctivo')">← Volver</button>
       <div class="section-header"><span class="section-title">Nueva solicitud correctiva</span></div>
       <div class="form-wrap">
         <div class="form-section-title">🔩 Información de la solicitud</div>
@@ -429,7 +429,7 @@ body {
           </div>
           <input type="file" id="corFoto" accept="image/*" capture="environment" style="display:none" onchange="previewImg('corFoto','corFotoPreview')">
         </div>
-        <button class="btn btn-primary" onclick="submitCorrectivo()" style="margin-top:8px;margin-bottom:16px">📤 Enviar solicitud</button>
+        <button class="btn btn-primary" onclick="submitCorrectivo()" id="btnSubmitCor" style="margin-top:8px;margin-bottom:16px">📤 Enviar solicitud</button>
       </div>
     </div>
 
@@ -1122,6 +1122,8 @@ function dr(key, val) {
 // ══════════════════════════════════════════════
 // SUBMIT CORRECTIVO
 // ══════════════════════════════════════════════
+let corDesdePreventivo = null; // guarda el MC id si viene del preventivo
+
 async function submitCorrectivo() {
   const maquina = document.getElementById('corMaquina').value;
   const problema = document.getElementById('corProblema').value.trim();
@@ -1132,20 +1134,35 @@ async function submitCorrectivo() {
   if (fotoFile) { showLoading('Subiendo imagen...'); fotoUrl = await subirImagen(fotoFile,'correctivo'); }
 
   showLoading('Enviando solicitud...');
-  const id = genCorId();
-  const now = new Date().toISOString();
-  const row = [id, now, currentUser, maquina, problema, document.getElementById('corSugerencia').value.trim(), fotoUrl, 'Pendiente','','','','','','',''];
 
-  const obj = rowToCorObj(row);
-  correctivos.unshift(obj);
-
-  try {
-    await fetch(API, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'addCorrectivo', data: row })
-    });
-    showToast('✅', `Solicitud ${id} enviada`);
-  } catch { showToast('⚠️','Guardado local. Sincronizará al reconectar.'); }
+  // Si viene del preventivo, el correctivo ya fue creado — solo actualizamos la foto
+  if (corDesdePreventivo) {
+    const idx = correctivos.findIndex(c => c.ID === corDesdePreventivo);
+    if (idx !== -1 && fotoUrl) {
+      correctivos[idx].Foto = fotoUrl;
+      try {
+        await fetch(API, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'updateCorrectivo', rowIndex: idx + 2, data: COR_COLS.map(c => correctivos[idx][c]||'') })
+        });
+      } catch {}
+    }
+    showToast('✅', `Solicitud ${corDesdePreventivo} actualizada con foto`);
+    corDesdePreventivo = null;
+  } else {
+    // Flujo normal — crear nuevo correctivo
+    const id = genCorId();
+    const now = new Date().toISOString();
+    const row = [id, now, currentUser, maquina, problema, document.getElementById('corSugerencia').value.trim(), fotoUrl, 'Pendiente','','','','','','',''];
+    correctivos.unshift(rowToCorObj(row));
+    try {
+      await fetch(API, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'addCorrectivo', data: row })
+      });
+      showToast('✅', `Solicitud ${id} enviada`);
+    } catch { showToast('⚠️','Guardado local. Sincronizará al reconectar.'); }
+  }
 
   // reset
   document.getElementById('corMaquina').value = '';
@@ -1154,6 +1171,9 @@ async function submitCorrectivo() {
   document.getElementById('corFotoPreview').src = '';
   document.getElementById('corFotoPreview').style.display = 'none';
   document.getElementById('corFoto').value = '';
+  const btn = document.getElementById('btnSubmitCor');
+  if (btn) btn.innerHTML = '📤 Enviar solicitud';
+  corDesdePreventivo = null;
 
   hideLoading();
   renderCorrectivo();
@@ -1543,6 +1563,10 @@ async function confirmarReporte() {
 
   navTo('correctivo');
   showScreen('screenNuevaCor');
+  corDesdePreventivo = mcId;
+  // Actualizar botón para dejar claro que es solo para agregar foto
+  const btn = document.getElementById('btnSubmitCor');
+  if (btn) btn.innerHTML = `📷 Agregar foto y confirmar (${mcId})`;
   showToast('✅', `Tarea registrada · Correctivo ${mcId} generado`);
 }
 
