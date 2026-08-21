@@ -1,196 +1,1867 @@
-function doGet(e) {
-  const action = e.parameter.action;
-
-  if (action === 'getAll') {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const correctivos = ss.getSheetByName('CORRECTIVOS').getDataRange().getValues().slice(1);
-    const preventivos = ss.getSheetByName('PREVENTIVOS').getDataRange().getValues().slice(1);
-    const checksRaw   = ss.getSheetByName('CHECKS_PREVENTIVO').getDataRange().getValues().slice(1);
-    const planifRaw   = ss.getSheetByName('PLANIFICADOS').getDataRange().getValues().slice(1);
-
-    // Checks → objeto { key: {ts, user, obs, mcId} }
-    const checks = {};
-    checksRaw.forEach(r => {
-      if (r[0]) checks[r[0]] = { ts: r[5], user: r[6], obs: r[7]||'', mcId: r[8]||'' };
-    });
-
-    // Planificados → objeto { tareaId: {maquina, fecha} }
-    const planificados = {};
-    planifRaw.forEach(r => {
-      if (r[0]) planificados[r[0]] = { maquina: r[1], fecha: r[2] };
-    });
-
-    return makeResponse({ correctivos, preventivos, checks, planificados });
-  }
-
-  return makeResponse({ error: 'acción no válida' });
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>PROSHALE · Mantenimiento</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #1a3a6b;
+  --bg2: rgba(255,255,255,0.10);
+  --bg3: rgba(255,255,255,0.06);
+  --border: rgba(255,255,255,0.15);
+  --border2: rgba(255,255,255,0.25);
+  --text: #ffffff;
+  --text2: rgba(255,255,255,0.7);
+  --text3: rgba(255,255,255,0.45);
+  --accent: #4da3ff;
+  --red: #ff6b6b;
+  --red-bg: rgba(255,107,107,0.18);
+  --amber: #fbbf24;
+  --amber-bg: rgba(251,191,36,0.18);
+  --green: #34d399;
+  --green-bg: rgba(52,211,153,0.18);
+  --blue-bg: rgba(77,163,255,0.18);
+  --purple: #a78bfa;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 4px 24px rgba(0,0,0,0.3);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+body {
+  font-family: 'DM Sans', sans-serif;
+  background: linear-gradient(145deg, #1a3a6b 0%, #1e6ab4 50%, #2980d4 100%);
+  background-attachment: fixed;
+  color: var(--text);
+  min-height: 100vh;
+  font-size: 15px;
 }
 
-function doPost(e) {
-  const body = JSON.parse(e.postData.contents);
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  if (body.action === 'uploadImage') {
-    const folder = getOrCreateFolder('Mantenimiento_Evidencias');
-    const blob = Utilities.newBlob(
-      Utilities.base64Decode(body.base64), body.mimeType, body.filename
-    );
-    const file = folder.createFile(blob);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    const url = `https://drive.google.com/uc?export=view&id=${file.getId()}`;
-    return makeResponse({ ok: true, url });
-  }
-
-  if (body.action === 'addCorrectivo') {
-    ss.getSheetByName('CORRECTIVOS').appendRow(body.data);
-    notificarNuevoCorrectivo(body.data);
-    return makeResponse({ ok: true });
-  }
-
-  if (body.action === 'updateCorrectivo') {
-    const sheet = ss.getSheetByName('CORRECTIVOS');
-    sheet.getRange(body.rowIndex, 1, 1, body.data.length).setValues([body.data]);
-    if (body.notificarPlanificacion) notificarPlanificacion(body.data);
-    if (body.notificarCierre) notificarCierreCor(body.data);
-    return makeResponse({ ok: true });
-  }
-
-  if (body.action === 'addPreventivo') {
-    ss.getSheetByName('PREVENTIVOS').appendRow(body.data);
-    return makeResponse({ ok: true });
-  }
-
-  if (body.action === 'checkPreventivo') {
-    ss.getSheetByName('CHECKS_PREVENTIVO').appendRow([
-      body.key, body.tareaId, body.tareaNombre, body.maquina,
-      body.fecha, body.ts, body.user, body.observacion || '', body.mcId || ''
-    ]);
-    return makeResponse({ ok: true });
-  }
-
-  if (body.action === 'planificarPreventivo') {
-    const sheet = ss.getSheetByName('PLANIFICADOS');
-    // Buscar si ya existe y actualizar, sino agregar
-    const data = sheet.getDataRange().getValues();
-    const idx = data.findIndex(r => r[0] === body.tareaId);
-    if (idx > 0) {
-      sheet.getRange(idx + 1, 1, 1, 3).setValues([[body.tareaId, body.maquina, body.fecha]]);
-    } else {
-      sheet.appendRow([body.tareaId, body.maquina, body.fecha]);
-    }
-    return makeResponse({ ok: true });
-  }
-
-  return makeResponse({ error: 'acción no válida' });
+/* TOPBAR */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  background: rgba(20,50,100,0.95); backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(255,255,255,0.12);
+  height: 56px; padding: 0 16px;
+  display: flex; align-items: center; justify-content: space-between;
 }
-
-// ── CARPETA DRIVE ──
-function getOrCreateFolder(name) {
-  const folders = DriveApp.getFoldersByName(name);
-  return folders.hasNext() ? folders.next() : DriveApp.createFolder(name);
+.topbar-logo { display: flex; align-items: center; gap: 10px; }
+.logo-proshale { font-family: 'Anton', sans-serif; font-size: 20px; font-style: italic; color: #fff; letter-spacing: 1px; }
+.topbar-divider { width: 1px; height: 20px; background: rgba(255,255,255,0.2); margin: 0 4px; }
+.topbar-title { font-weight: 600; font-size: 13px; color: rgba(255,255,255,0.8); }
+.user-pill {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 20px; padding: 5px 12px 5px 5px; cursor: pointer;
 }
+.user-avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
+.user-email { font-size: 12px; color: rgba(255,255,255,0.8); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-// ── MAILS ──
-function notificarNuevoCorrectivo(row) {
-  const destinatarios = ['bvaldebenito@proshale.us', 'msequeira@proshale.us'];
-  const id       = row[0];
-  const fecha    = row[1];
-  const solicit  = row[2];
-  const maquina  = row[3];
-  const problema = row[4];
-  const foto     = row[6];
+/* BOTTOM NAV */
+.bottom-nav {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 100;
+  background: rgba(20,50,100,0.95); backdrop-filter: blur(16px);
+  border-top: 1px solid rgba(255,255,255,0.12);
+  display: flex; padding-bottom: env(safe-area-inset-bottom);
+}
+.nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px 4px 8px; cursor: pointer; gap: 3px; color: rgba(255,255,255,0.45); font-size: 11px; font-weight: 500; border: none; background: none; }
+.nav-item.active { color: var(--accent); }
+.nav-icon { font-size: 20px; line-height: 1; }
 
-  const asunto = `🔧 Nueva solicitud correctiva – ${id} · ${maquina}`;
-  const cuerpo = `
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-      <div style="background:#1d4ed8;padding:24px;border-radius:8px 8px 0 0">
-        <h2 style="color:#fff;margin:0">🔧 Nueva Solicitud Correctiva</h2>
-        <p style="color:#bfdbfe;margin:6px 0 0">${id} · ${maquina}</p>
+/* MAIN */
+.main { padding: 72px 0 80px; min-height: 100vh; }
+.screen { display: none; }
+.screen.active { display: block; }
+
+/* SECTION HEADER */
+.section-header { padding: 16px 16px 8px; display: flex; align-items: center; justify-content: space-between; }
+.section-title { font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.6); text-transform: uppercase; letter-spacing: 0.8px; }
+
+/* CARDS */
+.card-list { padding: 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.maint-card {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: var(--radius); padding: 14px 16px;
+  cursor: pointer; transition: all 0.15s; position: relative; overflow: hidden;
+  backdrop-filter: blur(8px);
+}
+.maint-card:active { transform: scale(0.98); }
+.maint-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+.maint-card.estado-pendiente::before { background: var(--accent); }
+.maint-card.estado-planificado::before { background: var(--amber); }
+.maint-card.estado-progreso::before { background: var(--purple); }
+.maint-card.estado-cerrado::before { background: var(--green); }
+.maint-card.estado-vencido::before { background: var(--red); }
+.maint-card.estado-proximo::before { background: var(--amber); }
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 8px; }
+.card-id { font-family: 'DM Mono', monospace; font-size: 12px; color: rgba(255,255,255,0.55); }
+.card-title { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.card-sub { font-size: 13px; color: rgba(255,255,255,0.65); }
+.card-meta { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+
+/* BADGE */
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+.badge-pendiente { background: var(--blue-bg); color: var(--accent); }
+.badge-planificado { background: var(--amber-bg); color: var(--amber); }
+.badge-progreso { background: rgba(167,139,250,0.18); color: var(--purple); }
+.badge-cerrado { background: var(--green-bg); color: var(--green); }
+.badge-vencido { background: var(--red-bg); color: var(--red); }
+.badge-proximo { background: var(--amber-bg); color: var(--amber); }
+.badge-gray { background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.65); }
+.badge-alerta { background: var(--red-bg); color: var(--red); animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+/* BUTTONS */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 20px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif; border: none; cursor: pointer; transition: all 0.15s; width: 100%; }
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-danger { background: var(--red-bg); color: var(--red); border: 1px solid rgba(255,107,107,0.25); }
+.btn-warning { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(251,191,36,0.25); }
+.btn-success { background: var(--green-bg); color: var(--green); border: 1px solid rgba(52,211,153,0.25); }
+.btn-ghost { background: rgba(255,255,255,0.1); color: var(--text); border: 1px solid rgba(255,255,255,0.2); }
+
+/* FORM */
+.form-wrap { padding: 0 16px; display: flex; flex-direction: column; gap: 14px; }
+.form-group { display: flex; flex-direction: column; gap: 6px; }
+.form-label { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.6); text-transform: uppercase; letter-spacing: 0.5px; }
+.form-label span { color: var(--red); margin-left: 2px; }
+.form-input, .form-select, .form-textarea {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.2);
+  border-radius: var(--radius-sm); padding: 12px 14px; color: #fff;
+  font-size: 15px; font-family: 'DM Sans', sans-serif; width: 100%; outline: none; transition: border-color 0.15s; -webkit-appearance: none;
+}
+.form-input::placeholder, .form-textarea::placeholder { color: rgba(255,255,255,0.35); }
+.form-input:focus, .form-select:focus, .form-textarea:focus { border-color: var(--accent); background: rgba(255,255,255,0.15); }
+.form-select option { background: #1a3a6b; color: #fff; }
+.form-textarea { resize: vertical; min-height: 90px; }
+.form-section-title { font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; padding: 8px 0 4px; border-top: 1px solid rgba(255,255,255,0.12); margin-top: 4px; }
+
+/* DETAIL */
+.detail-wrap { padding: 0 16px; }
+.detail-hero { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius); padding: 20px; margin-bottom: 12px; backdrop-filter: blur(8px); }
+.detail-id { font-family: 'DM Mono', monospace; font-size: 12px; color: rgba(255,255,255,0.55); margin-bottom: 6px; }
+.detail-title { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+.detail-section { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); border-radius: var(--radius); padding: 16px; margin-bottom: 10px; backdrop-filter: blur(8px); }
+.detail-section-title { font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+.detail-row { display: flex; justify-content: space-between; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08); gap: 12px; }
+.detail-row:last-child { border-bottom: none; padding-bottom: 0; }
+.detail-key { font-size: 13px; color: rgba(255,255,255,0.6); flex-shrink: 0; }
+.detail-val { font-size: 13px; font-weight: 500; text-align: right; word-break: break-word; }
+.action-zone { background: rgba(77,163,255,0.10); border: 1px solid rgba(77,163,255,0.25); border-radius: var(--radius); padding: 16px; margin-bottom: 10px; }
+.action-zone-title { font-size: 12px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 12px; }
+.action-buttons { display: flex; flex-direction: column; gap: 10px; }
+.ing-comment textarea { width: 100%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: var(--radius-sm); padding: 10px; color: #fff; font-family: 'DM Sans', sans-serif; font-size: 14px; resize: vertical; min-height: 70px; outline: none; }
+.ing-comment textarea::placeholder { color: rgba(255,255,255,0.35); }
+
+/* FILTER BAR */
+.filter-bar { padding: 8px 12px; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.filter-bar::-webkit-scrollbar { display: none; }
+.filter-chip { flex-shrink: 0; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 600; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.75); cursor: pointer; transition: all 0.15s; }
+.filter-chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* PHOTO */
+.photo-preview { width: 100%; aspect-ratio: 4/3; background: rgba(255,255,255,0.06); border: 2px dashed rgba(255,255,255,0.2); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; gap: 8px; overflow: hidden; position: relative; }
+.photo-preview img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+.photo-preview-text { font-size: 13px; color: rgba(255,255,255,0.5); }
+
+/* CALENDARIO PREVENTIVO */
+.cal-grid {
+  display: grid;
+  min-width: 100%;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.cal-head-row {
+  display: grid;
+  background: rgba(255,255,255,0.12);
+}
+.cal-head-cell {
+  padding: 10px 6px 8px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255,255,255,0.7);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-right: 1px solid rgba(255,255,255,0.08);
+}
+.cal-head-cell:last-child { border-right: none; }
+.cal-head-cell.hoy { color: var(--accent); }
+.cal-body { display: grid; }
+.cal-col-row { display: contents; }
+.cal-day-col {
+  background: rgba(255,255,255,0.04);
+  border-right: 1px solid rgba(255,255,255,0.08);
+  border-top: 1px solid rgba(255,255,255,0.08);
+  min-height: 60px;
+  padding: 6px 4px;
+  vertical-align: top;
+}
+.cal-day-col:last-child { border-right: none; }
+.cal-day-col.hoy { background: rgba(77,163,255,0.08); }
+.cal-day-col.finde { background: rgba(255,255,255,0.02); }
+
+/* Task check items */
+.cal-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: rgba(255,255,255,0.07);
+  border: 1px solid rgba(255,255,255,0.1);
+  cursor: pointer;
+  transition: all 0.15s;
+  position: relative;
+}
+.cal-task:active { transform: scale(0.97); }
+.cal-task.done {
+  background: rgba(52,211,153,0.12);
+  border-color: rgba(52,211,153,0.25);
+  opacity: 0.8;
+}
+.cal-task.done-obs {
+  background: rgba(251,191,36,0.14);
+  border-color: rgba(251,191,36,0.35);
+  opacity: 0.9;
+}
+.cal-task.done .cal-task-text { text-decoration: line-through; color: rgba(255,255,255,0.4); }
+.cal-task.done-obs .cal-task-text { text-decoration: line-through; color: rgba(255,255,255,0.5); }
+.cal-task.done .cal-checkbox, .cal-task.done-obs .cal-checkbox {
+  background: var(--green); border-color: var(--green);
+}
+.cal-task.done-obs .cal-checkbox { background: var(--amber); border-color: var(--amber); }
+.cal-checkbox {
+  width: 18px; height: 18px; flex-shrink: 0;
+  border: 2px solid rgba(255,255,255,0.3);
+  border-radius: 4px; display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s; margin-top: 1px; cursor: pointer;
+}
+.cal-check-icon { font-size: 11px; display: none; }
+.cal-task.done .cal-check-icon, .cal-task.done-obs .cal-check-icon { display: block; }
+.cal-task-text {
+  font-size: 11px; line-height: 1.4; color: rgba(255,255,255,0.85);
+  flex: 1; word-break: break-word;
+}
+.cal-task-freq {
+  font-size: 9px; font-weight: 700; padding: 2px 5px;
+  border-radius: 8px; flex-shrink: 0; margin-top: 1px;
+}
+.cal-empty { font-size: 11px; color: rgba(255,255,255,0.2); text-align: center; padding: 12px 4px; }
+
+/* Vista mensual - grid compacto */
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7,1fr);
+  gap: 4px;
+  padding-bottom: 80px;
+}
+.cal-month-day {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 8px;
+  padding: 6px;
+  min-height: 70px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.cal-month-day:active { background: rgba(255,255,255,0.12); }
+.cal-month-day.hoy { border-color: var(--accent); background: rgba(77,163,255,0.1); }
+.cal-month-day.finde { opacity: 0.7; }
+.cal-month-day.otro-mes { opacity: 0.3; }
+.cal-month-num { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+.cal-month-num.hoy-num { color: var(--accent); }
+.cal-month-pill {
+  font-size: 9px; font-weight: 600; padding: 2px 5px; border-radius: 8px;
+  margin-bottom: 2px; display: flex; align-items: center; gap: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-month-pill.done { background: var(--green-bg); color: var(--green); }
+.cal-month-pill.pending { background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.7); }
+.cal-month-pill.overdue { background: var(--red-bg); color: var(--red); }
+.cal-month-more { font-size: 9px; color: rgba(255,255,255,0.4); }
+.freq-daily { background: var(--red-bg); color: var(--red); }
+.freq-weekly { background: var(--amber-bg); color: var(--amber); }
+.freq-fortnightly { background: rgba(251,191,36,0.10); color: #e8a800; }
+.freq-monthly { background: var(--blue-bg); color: var(--accent); }
+.freq-quarterly { background: rgba(167,139,250,0.18); color: var(--purple); }
+.freq-semiannually { background: var(--green-bg); color: var(--green); }
+.freq-annually { background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.8); }
+.freq-18months { background: rgba(255,107,107,0.08); color: #ffaaaa; }
+
+/* ALERTA PREVENTIVO */
+.alerta-banner { margin: 0 12px 8px; background: var(--red-bg); border: 1px solid rgba(255,107,107,0.4); border-radius: var(--radius-sm); padding: 12px 14px; display: flex; align-items: center; gap: 10px; }
+.alerta-banner-text { font-size: 13px; font-weight: 600; color: var(--red); }
+
+/* KPI */
+.kpi-grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 10px; padding: 0 12px 12px; }
+.kpi-card { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius); padding: 16px; }
+.kpi-label { font-size: 11px; color: rgba(255,255,255,0.6); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+.kpi-value { font-size: 28px; font-weight: 700; font-family: 'DM Mono', monospace; line-height: 1; }
+.kpi-sub { font-size: 11px; color: rgba(255,255,255,0.45); margin-top: 4px; }
+
+/* MODAL */
+.modal-overlay { display: none; position: fixed; inset: 0; z-index: 200; background: rgba(10,25,60,0.8); backdrop-filter: blur(4px); align-items: flex-end; }
+.modal-overlay.open { display: flex; }
+.modal-sheet { background: #1a3a6b; border-radius: 20px 20px 0 0; padding: 20px 20px 36px; width: 100%; border-top: 1px solid rgba(255,255,255,0.15); animation: slideUp 0.25s cubic-bezier(.4,0,.2,1); }
+@keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.modal-handle { width: 36px; height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px; margin: 0 auto 16px; }
+.modal-title { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+.modal-body { font-size: 14px; color: rgba(255,255,255,0.65); margin-bottom: 20px; line-height: 1.6; }
+
+/* LOADING */
+.loading-overlay { display: none; position: fixed; inset: 0; z-index: 400; background: rgba(15,40,90,0.88); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column; gap: 16px; }
+.loading-overlay.show { display: flex; }
+.spinner { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text { font-size: 14px; color: rgba(255,255,255,0.65); }
+
+/* TOAST */
+.toast { position: fixed; bottom: 90px; left: 16px; right: 16px; background: #143264; border: 1px solid rgba(255,255,255,0.2); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; align-items: center; gap: 12px; box-shadow: var(--shadow); z-index: 300; transform: translateY(20px); opacity: 0; transition: all 0.25s; pointer-events: none; }
+.toast.show { transform: translateY(0); opacity: 1; }
+
+/* LOGIN */
+.login-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 24px; }
+.login-logo-text { font-family: 'Anton', sans-serif; font-size: 52px; font-style: italic; color: #fff; letter-spacing: 2px; }
+.login-card { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 28px 24px; backdrop-filter: blur(12px); width: 100%; max-width: 360px; }
+
+/* BACK */
+.back-btn { display: flex; align-items: center; gap: 8px; padding: 12px 16px 4px; font-size: 14px; font-weight: 600; color: var(--accent); cursor: pointer; background: none; border: none; }
+
+/* EMPTY */
+.empty-state { text-align: center; padding: 60px 32px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.empty-icon { font-size: 48px; opacity: 0.4; }
+.empty-title { font-size: 16px; font-weight: 600; color: rgba(255,255,255,0.6); }
+
+/* CRONOGRAMA */
+.crono-row { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 6px; }
+.crono-date { font-family: 'DM Mono', monospace; font-size: 13px; color: var(--accent); font-weight: 600; }
+
+/* FAB */
+.fab { position: fixed; right: 20px; bottom: 76px; z-index: 50; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: #fff; border: none; font-size: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 20px rgba(77,163,255,0.5); transition: all 0.15s; }
+.fab:active { transform: scale(0.92); }
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginScreen">
+  <div class="login-screen">
+    <div class="login-logo-text" style="margin-bottom:8px">PROSHALE</div>
+    <p style="font-size:16px;font-weight:500;color:rgba(255,255,255,0.8);margin-bottom:4px">Sistema de Mantenimiento</p>
+    <p style="font-size:13px;color:rgba(255,255,255,0.5);margin-bottom:32px;text-align:center">Correctivo · Preventivo · Dashboard</p>
+    <div class="login-card">
+      <div class="form-group" style="margin-bottom:12px">
+        <label class="form-label">Email corporativo</label>
+        <input class="form-input" id="loginEmail" type="email" placeholder="usuario@proshale.us">
       </div>
-      <div style="background:#f8fafc;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 8px 8px">
-        <table style="width:100%;border-collapse:collapse;font-size:14px">
-          <tr><td style="padding:8px;color:#64748b;width:140px">ID</td><td style="padding:8px;font-weight:600">${id}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Fecha</td><td style="padding:8px">${fecha}</td></tr>
-          <tr><td style="padding:8px;color:#64748b">Solicitante</td><td style="padding:8px">${solicit}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Máquina</td><td style="padding:8px;font-weight:600">${maquina}</td></tr>
-        </table>
-        <div style="margin-top:16px;padding:16px;background:#fff;border-radius:6px;border-left:4px solid #1d4ed8">
-          <p style="margin:0;color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:0.5px">Problema reportado</p>
-          <p style="margin:8px 0 0;font-size:14px;white-space:pre-line">${problema}</p>
+      <button class="btn btn-primary" onclick="doLogin()">Ingresar</button>
+    </div>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="appShell" style="display:none">
+  <div class="topbar">
+    <div class="topbar-logo">
+      <span class="logo-proshale">PROS</span>
+      <div class="topbar-divider"></div>
+      <span class="topbar-title" id="topbarModule">Mantenimiento</span>
+    </div>
+    <div class="user-pill" onclick="showLogoutModal()">
+      <div class="user-avatar" id="userAvatar">?</div>
+      <span class="user-email" id="userEmailDisplay"></span>
+    </div>
+  </div>
+
+  <div class="main">
+
+    <!-- ══ CORRECTIVO: LISTA ══ -->
+    <div class="screen active" id="screenCorrectivo">
+      <div class="section-header">
+        <span class="section-title">Mantenimiento Correctivo</span>
+        <span class="badge badge-gray" id="corCount">0</span>
+      </div>
+      <div style="padding:0 12px 8px">
+        <input class="form-input" id="corSearch" type="text" placeholder="🔍 Buscar por máquina, problema, ID..." oninput="renderCorrectivo()" style="font-size:14px">
+      </div>
+      <div class="filter-bar">
+        <div class="filter-chip active" onclick="setCorFilter('todos',this)">Todos</div>
+        <div class="filter-chip" onclick="setCorFilter('Pendiente',this)">⏳ Pendiente</div>
+        <div class="filter-chip" onclick="setCorFilter('Planificado',this)">📅 Planificado</div>
+        <div class="filter-chip" onclick="setCorFilter('En Progreso',this)">🔧 En Progreso</div>
+        <div class="filter-chip" onclick="setCorFilter('Cerrado',this)">✅ Cerrado</div>
+      </div>
+      <div class="card-list" id="corList"></div>
+    </div>
+
+    <!-- ══ CORRECTIVO: NUEVA SOLICITUD ══ -->
+    <div class="screen" id="screenNuevaCor">
+      <button class="back-btn" onclick="showScreen('screenCorrectivo');navTo('correctivo')">← Volver</button>
+      <div class="section-header"><span class="section-title">Nueva solicitud correctiva</span></div>
+      <div class="form-wrap">
+        <div class="form-section-title">🔩 Información de la solicitud</div>
+        <div class="form-group">
+          <label class="form-label">Máquina<span>*</span></label>
+          <select class="form-select" id="corMaquina">
+            <option value="">Seleccionar máquina...</option>
+            <option>T01</option><option>T02</option><option>T03</option><option>TP01</option><option>VMC01</option><option>R01</option><option>FC01</option><option>FS01</option><option>DR01</option><option>IM01</option><option>S01</option><option>GN01</option><option>CMP01</option><option>AE01</option>
+          </select>
         </div>
-        ${foto ? `<div style="margin-top:16px"><img src="${foto}" style="width:100%;border-radius:8px;border:1px solid #e2e8f0"></div>` : ''}
-        <p style="margin-top:24px;font-size:13px;color:#94a3b8;text-align:center">Sistema de Mantenimiento · PROSHALE</p>
+        <div class="form-group">
+          <label class="form-label">Descripción del problema<span>*</span></label>
+          <textarea class="form-textarea" id="corProblema" placeholder="Describí en detalle qué falla o anomalía detectaste..."></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Sugerencia de trabajo a realizar</label>
+          <textarea class="form-textarea" id="corSugerencia" placeholder="(Opcional) Tu sugerencia sobre cómo resolver el problema..." style="min-height:70px"></textarea>
+        </div>
+        <div class="form-section-title">📸 Evidencia fotográfica</div>
+        <div class="form-group">
+          <label class="form-label">Foto del problema</label>
+          <div class="photo-preview" onclick="document.getElementById('corFoto').click()">
+            <span style="font-size:32px;opacity:0.4">📷</span>
+            <span class="photo-preview-text">Tocar para tomar foto</span>
+            <img id="corFotoPreview" src="" style="display:none">
+          </div>
+          <input type="file" id="corFoto" accept="image/*" capture="environment" style="display:none" onchange="previewImg('corFoto','corFotoPreview')">
+        </div>
+        <button class="btn btn-primary" onclick="submitCorrectivo()" style="margin-top:8px;margin-bottom:16px">📤 Enviar solicitud</button>
       </div>
-    </div>`;
+    </div>
 
-  destinatarios.forEach(email => {
-    GmailApp.sendEmail(email, asunto, '', { htmlBody: cuerpo });
+    <!-- ══ CORRECTIVO: DETALLE ══ -->
+    <div class="screen" id="screenDetalleCor">
+      <button class="back-btn" onclick="showScreen('screenCorrectivo');navTo('correctivo')">← Volver</button>
+      <div class="detail-wrap" id="detalleCorContent"></div>
+    </div>
+
+    <!-- ══ PREVENTIVO: CALENDARIO ══ -->
+    <div class="screen" id="screenPreventivo">
+      <div class="section-header" style="padding-bottom:4px">
+        <span class="section-title">Preventivo</span>
+        <div style="display:flex;gap:6px">
+          <button class="filter-chip active" id="viewSemanal" onclick="setCalView('semanal',this)" style="padding:4px 12px">Semanal</button>
+          <button class="filter-chip" id="viewMensual" onclick="setCalView('mensual',this)" style="padding:4px 12px">Mensual</button>
+        </div>
+      </div>
+      <!-- Nav de fecha -->
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:0 16px 10px">
+        <button class="btn btn-ghost" onclick="navCal(-1)" style="width:40px;height:40px;padding:0;border-radius:50%;font-size:18px">‹</button>
+        <span id="calTitle" style="font-size:15px;font-weight:600;color:var(--text)"></span>
+        <button class="btn btn-ghost" onclick="navCal(1)" style="width:40px;height:40px;padding:0;border-radius:50%;font-size:18px">›</button>
+      </div>
+      <!-- Alertas -->
+      <div id="prevAlerts" style="padding:0 12px"></div>
+      <!-- Calendario -->
+      <div id="calContainer" style="overflow-x:auto;padding:0 12px 80px"></div>
+    </div>
+
+    <!-- ══ PREVENTIVO: DETALLE TAREA (para lider) ══ -->
+    <div class="screen" id="screenDetallePrev">
+      <button class="back-btn" onclick="showScreen('screenPreventivo');navTo('preventivo')">← Volver</button>
+      <div class="detail-wrap" id="detallePrevContent"></div>
+    </div>
+
+    <!-- ══ CRONOGRAMA ══ -->
+    <!-- ══ DASHBOARD ══ -->
+    <div class="screen" id="screenDash">
+      <div class="section-header"><span class="section-title">Dashboard</span></div>
+      <div class="kpi-grid" id="dashKPIs"></div>
+      <div style="padding:0 12px 80px" id="dashCharts"></div>
+    </div>
+
+  </div><!-- /main -->
+
+  <nav class="bottom-nav">
+    <button class="nav-item active" id="nav-correctivo" onclick="navTo('correctivo')">
+      <span class="nav-icon">🔧</span>Correctivo
+    </button>
+    <button class="nav-item" id="nav-preventivo" onclick="navTo('preventivo')">
+      <span class="nav-icon">📋</span>Preventivo
+    </button>
+    <button class="nav-item" id="nav-dash" onclick="navTo('dash')">
+      <span class="nav-icon">📊</span>Stats
+    </button>
+  </nav>
+
+  <!-- FAB nueva solicitud correctiva -->
+  <button class="fab" id="fabNueva" onclick="showScreen('screenNuevaCor')" title="Nueva solicitud">＋</button>
+</div>
+
+<!-- MODAL PLANIFICAR -->
+<div class="modal-overlay" id="modalPlanificar">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title">📅 Planificar trabajo</div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px">
+      <div class="form-group">
+        <label class="form-label">Fecha planificada<span>*</span></label>
+        <input class="form-input" id="planFecha" type="date">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Responsable del trabajo<span>*</span></label>
+        <input class="form-input" id="planResponsable" type="text" placeholder="Nombre del técnico o mecánico">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Observaciones</label>
+        <textarea class="form-textarea" id="planObservaciones" placeholder="Materiales necesarios, turno, etc." style="min-height:60px"></textarea>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-primary" onclick="confirmarPlanificar()">Confirmar planificación</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalPlanificar').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL CERRAR TRABAJO CORRECTIVO -->
+<div class="modal-overlay" id="modalCerrar">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title">✅ Registrar trabajo realizado</div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px">
+      <div class="form-group">
+        <label class="form-label">Ejecutado por<span>*</span></label>
+        <input class="form-input" id="cerrarEjecutor" type="text" placeholder="Nombre del técnico">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Tareas realizadas<span>*</span></label>
+        <textarea class="form-textarea" id="cerrarTareas" placeholder="Describí en detalle qué se hizo..."></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Foto del trabajo realizado</label>
+        <div class="photo-preview" onclick="document.getElementById('cerrarFoto').click()" style="aspect-ratio:3/2">
+          <span style="font-size:28px;opacity:0.4">📷</span>
+          <span class="photo-preview-text">Foto del trabajo</span>
+          <img id="cerrarFotoPreview" src="" style="display:none">
+        </div>
+        <input type="file" id="cerrarFoto" accept="image/*" capture="environment" style="display:none" onchange="previewImg('cerrarFoto','cerrarFotoPreview')">
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-success" onclick="confirmarCerrar()">✅ Registrar y cerrar</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalCerrar').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL REGISTRAR PREVENTIVO -->
+<div class="modal-overlay" id="modalRegistrarPrev">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="prevModalTitle">Registrar mantenimiento</div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px">
+      <div class="form-group">
+        <label class="form-label">Máquina<span>*</span></label>
+        <select class="form-select" id="prevMaquina">
+          <option value="">Seleccionar...</option>
+          <option>T01</option><option>T02</option><option>T03</option><option>TP01</option><option>VMC01</option><option>R01</option><option>FC01</option><option>FS01</option><option>DR01</option><option>IM01</option><option>S01</option><option>GN01</option><option>CMP01</option><option>AE01</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Fecha de realización<span>*</span></label>
+        <input class="form-input" id="prevFechaReal" type="date">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Realizado por<span>*</span></label>
+        <input class="form-input" id="prevEjecutor" type="text" placeholder="Nombre del operario o técnico">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Observaciones</label>
+        <textarea class="form-textarea" id="prevObservaciones" placeholder="Condición encontrada, anomalías, etc." style="min-height:60px"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Foto evidencia</label>
+        <div class="photo-preview" onclick="document.getElementById('prevFoto').click()" style="aspect-ratio:3/2">
+          <span style="font-size:28px;opacity:0.4">📷</span>
+          <span class="photo-preview-text">Foto del trabajo</span>
+          <img id="prevFotoPreview" src="" style="display:none">
+        </div>
+        <input type="file" id="prevFoto" accept="image/*" capture="environment" style="display:none" onchange="previewImg('prevFoto','prevFotoPreview')">
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-success" onclick="confirmarRegistrarPrev()">✅ Registrar</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalRegistrarPrev').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL PLANIFICAR PREVENTIVO -->
+<div class="modal-overlay" id="modalPlanificarPrev">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title">📅 Planificar fecha de preventivo</div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px">
+      <div class="form-group">
+        <label class="form-label">Máquina<span>*</span></label>
+        <select class="form-select" id="prevPlanMaquina">
+          <option value="">Seleccionar...</option>
+          <option>T01</option><option>T02</option><option>T03</option><option>TP01</option><option>VMC01</option><option>R01</option><option>FC01</option><option>FS01</option><option>DR01</option><option>IM01</option><option>S01</option><option>GN01</option><option>CMP01</option><option>AE01</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Fecha planificada<span>*</span></label>
+        <input class="form-input" id="prevPlanFecha" type="date">
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-primary" onclick="confirmarPlanificarPrev()">Confirmar fecha</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalPlanificarPrev').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL REPORTE PROBLEMA DESDE PREVENTIVO -->
+<div class="modal-overlay" id="modalReporte">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title">⚠️ Problema detectado</div>
+    <div style="margin-bottom:16px">
+      <div style="font-size:11px;font-weight:700;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Máquina</div>
+      <div id="reporteMaquina" style="font-size:14px;font-weight:600;color:var(--accent)"></div>
+      <div style="font-size:11px;font-weight:700;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:0.5px;margin:10px 0 4px">Tarea en curso</div>
+      <div id="reporteTarea" style="font-size:13px;color:rgba(255,255,255,0.75);line-height:1.4"></div>
+    </div>
+    <div class="form-group" style="margin-bottom:20px">
+      <label class="form-label">¿Qué problema detectaste?<span>*</span></label>
+      <textarea class="form-textarea" id="reporteDescripcion" placeholder="Describí brevemente qué encontraste..." style="min-height:80px"></textarea>
+    </div>
+    <p style="font-size:12px;color:rgba(255,255,255,0.45);margin-bottom:16px;line-height:1.5">La tarea quedará registrada como realizada con observación y se abrirá una solicitud de mantenimiento correctivo.</p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-danger" onclick="confirmarReporte()">⚠️ Registrar y generar correctivo</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalReporte').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL LOGOUT -->
+<div class="modal-overlay" id="modalLogout">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title">Cerrar sesión</div>
+    <div class="modal-body" id="logoutEmail"></div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-danger" onclick="location.reload()">Cerrar sesión</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modalLogout').classList.remove('open')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- LOADING -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div class="loading-text" id="loadingText">Cargando...</div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast">
+  <span id="toastIcon">✅</span>
+  <span id="toastText" style="font-size:14px;font-weight:500"></span>
+</div>
+
+<script>
+// ══════════════════════════════════════════════
+// CONFIGURACIÓN
+// ══════════════════════════════════════════════
+const API = 'https://script.google.com/macros/s/AKfycbwJ7gFPBJaAqhs1y7TnQjxYwuSL8JXml5nslt2sTHpr739NaudjYz6Kq8cr0Jru-4cH/exec';
+
+// ROLES
+const LIDER_EMAILS = ['bvaldebenito@proshale.us'];
+const GERENTE_EMAILS = ['bvaldebenito@proshale.us'];
+const TECNICO_EMAILS = ['bvaldebenito@proshale.us', 'cbrendstrup@proshale.us', 'msequeira@proshale.us'];
+
+// MAQUINAS POR OPERARIO (asignación)
+const MAQUINAS_OPERARIO = {
+  'otoranzo@proshale.us':     ['T02'],
+  'dechegaray@proshale.us':   ['T01'],
+  'fluque@proshale.us':       ['T03'],
+  'dbarrera@proshale.us':     ['VMC01'],
+  'bvaldebenito@proshale.us': ['GN01'],
+  'gcorvalan@proshale.us':    ['FS01','S01'],
+  'jfaria@proshale.us':       ['TP01','FC01'],
+  'mfall@proshale.us':        ['DR01'],
+  'dgarcia@proshale.us':      ['R01','AE01'],
+  'jgirini@proshale.us':      ['IM01','CMP01'],
+  'default': null
+};
+
+// ══════════════════════════════════════════════
+// TAREAS PREVENTIVAS — extraídas del manual ROMI G 550
+// Máquinas CNC: T01, T02, T03, TP01, VMC01
+// ══════════════════════════════════════════════
+const TAREAS_PREVENTIVAS = [
+  // ─── TORNOS CNC (T01, T02, T03) — ROMI G550 ───────────────────────────────
+  { id:'P-001', tarea:'Precalentar la máquina', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-002', tarea:'Verificar nivel de aceite lubricante', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-003', tarea:'Limpiar filtros (colador) del tanque de refrigerante', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-004', tarea:'Inspeccionar presiones neumáticas', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-005', tarea:'Inspeccionar filtros del sistema neumático', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-006', tarea:'Remover exceso de virutas del área de mecanizado', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-007', tarea:'Verificar pérdidas de aire comprimido', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-008', tarea:'Verificar pérdidas en el sistema de lubricación', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-009', tarea:'Inspeccionar raspadores de virutas', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-010', tarea:'Verificar pérdidas en el sistema de refrigeración', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-011', tarea:'Limpiar ventana de la puerta', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-012', tarea:'Engrasar chuck (AUTOBLOK)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-013', tarea:'Verificar nivel y calidad del refrigerante', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-014', tarea:'Limpiar panel de operación externamente', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-015', tarea:'Limpiar filtros y ventiladores del panel eléctrico', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-016', tarea:'Limpiar tanque de refrigeración', frecuencia:'Mensual', responsable:'Operario', dias:30, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-017', tarea:'Inspeccionar lubricación de guías y husillos', frecuencia:'Quincenal', responsable:'Técnico', dias:14, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-018', tarea:'Inspeccionar limpieza de guías lineales', frecuencia:'Quincenal', responsable:'Técnico', dias:14, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-019', tarea:'Verificar operación de ventiladores del variador', frecuencia:'Quincenal', responsable:'Técnico', dias:14, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-020', tarea:'Verificar y limpiar área del cabezal (correas, poleas, sensores)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-021', tarea:'Inspeccionar tuberías y dosificadores del sistema de lubricación', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-022', tarea:'Verificar correa del husillo', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-023', tarea:'Verificar correas dentadas en husillos y encoder', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-024', tarea:'Realizar limpieza interna del panel eléctrico', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-025', tarea:'Inspeccionar nivelación de la máquina', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-026', tarea:'Desmontar y limpiar chuck (AUTOBLOK)', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-027', tarea:'Verificar holguras del husillo', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-028', tarea:'Verificar rodamientos del husillo (ruido y vibración)', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-029', tarea:'Reemplazar filtros del sistema de lubricación', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+  { id:'P-030', tarea:'Reajustar cableado en panel eléctrico', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Tornos CNC', maquinas:['T01','T02','T03'] },
+
+  // ─── VMC (VMC01) — Centro de mecanizado vertical ───────────────────────────
+  { id:'P-031', tarea:'Verificar nivel de aceite de lubricación automática', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-032', tarea:'Limpiar zona de mecanizado y remover virutas', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-033', tarea:'Verificar nivel y condición del refrigerante', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-034', tarea:'Inspeccionar presión neumática y pérdidas de aire', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-035', tarea:'Verificar operación del cambiador automático de herramientas (ATC)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-036', tarea:'Limpiar cono del husillo y portaherramientas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-037', tarea:'Verificar nivel de aceite hidráulico (contrapeso)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-038', tarea:'Limpiar filtros del panel eléctrico y ventiladores', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-039', tarea:'Lubricar guías lineales y tornillos de bolas X/Y/Z', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-040', tarea:'Limpiar tanque de refrigerante y filtro de succión', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-041', tarea:'Verificar fuerza de retención del husillo (drawbar)', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-042', tarea:'Inspeccionar correas del husillo y encoder', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-043', tarea:'Realizar limpieza interna del panel eléctrico', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-044', tarea:'Verificar backlash en ejes X, Y, Z con indicador', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-045', tarea:'Inspeccionar nivelación y geometría de la máquina', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-046', tarea:'Verificar rodamientos del husillo (ruido y temperatura)', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-047', tarea:'Cambiar aceite de la unidad hidráulica', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+  { id:'P-048', tarea:'Reajustar y verificar cableado del panel eléctrico', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
+
+  // ─── TORNO PARALELO (TP01) — Yunnan CY PML660x2000 ─────────────────────────
+  { id:'P-049', tarea:'Verificar nivel de aceite del cabezal (headstock)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-050', tarea:'Lubricar carros longitudinal y transversal (oileras)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-051', tarea:'Limpiar guías de bancada y remover virutas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-052', tarea:'Verificar nivel de aceite de la caja Norton (avances)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-053', tarea:'Verificar tensión de correas del motor principal', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-054', tarea:'Lubricar tornillo del cabezal móvil (contrapunto)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-055', tarea:'Cambiar aceite del cabezal (headstock)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-056', tarea:'Verificar y ajustar cuñas de las guías (gib strips)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-057', tarea:'Inspeccionar huelgos del chuck y mordazas', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-058', tarea:'Verificar backlash del tornillo del carro transversal', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-059', tarea:'Cambiar aceite de la caja Norton', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-060', tarea:'Verificar alineación cabezal-contrapunto con barra de prueba', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-061', tarea:'Reemplazar correas del motor principal', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+  { id:'P-062', tarea:'Verificar rodamientos del husillo (ruido y temperatura)', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
+
+  // ─── RECTIFICADORA (R01) — Fileni RUF600 ────────────────────────────────────
+  { id:'P-063', tarea:'Verificar nivel de aceite hidráulico de la mesa', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-064', tarea:'Limpiar bandeja colectora de refrigerante y partículas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-065', tarea:'Verificar concentración y nivel del refrigerante', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-066', tarea:'Inspeccionar equilibrado de muela (vibración anormal)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-067', tarea:'Diamantar/rectificar la muela abrasiva', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-068', tarea:'Limpiar filtros del tanque de refrigerante', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-069', tarea:'Lubricar guías de la mesa y carro transversal', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-070', tarea:'Verificar nivel de aceite de lubricación de husillos', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-071', tarea:'Limpiar y vaciar tanque de refrigerante completo', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-072', tarea:'Verificar presión hidráulica de la mesa', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-073', tarea:'Inspeccionar rodamiento del husillo de la muela (vibración y temperatura)', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-074', tarea:'Verificar geometría y planitud de la mesa magnética', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-075', tarea:'Cambiar aceite hidráulico de la mesa', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-076', tarea:'Verificar alineación del husillo de la muela', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Rectificadora R01', maquinas:['R01'] },
+  { id:'P-077', tarea:'Reemplazar filtros del aceite hidráulico', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Rectificadora R01', maquinas:['R01'] },
+
+  // ─── FRESA CONVENCIONAL (FC01) — Borui X6330 ────────────────────────────────
+  { id:'P-078', tarea:'Verificar nivel de aceite del cabezal de fresado', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-079', tarea:'Limpiar mesa, ranuras en T y remover virutas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-080', tarea:'Lubricar guías de la mesa (longitudinal y transversal)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-081', tarea:'Verificar ajuste de la cabeza universal (si aplica)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-082', tarea:'Verificar tensión de correas del motor de avance', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-083', tarea:'Cambiar aceite del cabezal de fresado', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-084', tarea:'Verificar y ajustar cuñas de las guías', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-085', tarea:'Verificar backlash de tornillos de avance X e Y', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-086', tarea:'Inspeccionar rodamientos del husillo', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+  { id:'P-087', tarea:'Verificar alineación del husillo con escuadra de precisión', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
+
+  // ─── CUBA DE FOSFATIZADO (FS01) ─────────────────────────────────────────────
+  { id:'P-088', tarea:'Verificar temperatura del baño de fosfatizado', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-089', tarea:'Medir concentración química (pH y acidez total)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-090', tarea:'Inspeccionar nivel del baño y reponer agua destilada si es necesario', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-091', tarea:'Verificar funcionamiento del sistema de calefacción (resistencias/serpentín)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-092', tarea:'Limpiar borde y exterior de la cuba de sedimentos', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-093', tarea:'Inspeccionar nivel de lodos en el fondo de la cuba', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-094', tarea:'Verificar estado de las resistencias calefactoras o serpentín', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-095', tarea:'Extracción y disposición de lodos acumulados', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-096', tarea:'Vaciado total, limpieza de fondo y paredes, recarga del baño', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-097', tarea:'Inspeccionar estado interior de la cuba (corrosión, picaduras)', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+  { id:'P-098', tarea:'Verificar calibración de termómetro y sensores de pH', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Cuba Fosfatizado FS01', maquinas:['FS01'] },
+
+  // ─── LASER CLADDING (DR01) — Senfeng ────────────────────────────────────────
+  { id:'P-099', tarea:'Limpiar lente de protección de la cabeza de cladding', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-100', tarea:'Verificar nivel de agua del chiller y temperatura de operación', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-101', tarea:'Inspeccionar presión y caudal de gas protector (N₂/Ar)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-102', tarea:'Verificar estado del alimentador de polvo (flujo y obstrucciones)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-103', tarea:'Limpiar filtro del chiller', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-104', tarea:'Limpiar gabinete eléctrico (cada 15 días)', frecuencia:'Quincenal', responsable:'Técnico', dias:15, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-105', tarea:'Reemplazar agua del chiller (agua destilada o desionizada)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-106', tarea:'Verificar alineación óptica del camino del láser', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-107', tarea:'Limpiar tobera y polvo acumulado en la cabeza de cladding', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-108', tarea:'Inspeccionar cañerías y mangueras de agua y gas (pérdidas)', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-109', tarea:'Reemplazar filtros de filtración de aire del sistema', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+  { id:'P-110', tarea:'Calibración del generador láser (con asistencia del fabricante)', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Laser Cladding DR01', maquinas:['DR01'] },
+
+  // ─── INDUCTOR MAGNÉTICO (IM01) — Aeroplata ATLPC ────────────────────────────
+  { id:'P-111', tarea:'Verificar nivel de agua de refrigeración del inductor', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-112', tarea:'Inspeccionar conexiones eléctricas y bornes del inductor', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-113', tarea:'Verificar estado físico del inductor (deformaciones, fisuras)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-114', tarea:'Limpiar condensadores e inspeccionar capacitor bank', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-115', tarea:'Verificar ajuste de frecuencia y potencia de salida', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-116', tarea:'Inspeccionar transformador y tiristores del equipo', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-117', tarea:'Verificar resistencia de aislamiento del circuito inductor', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+  { id:'P-118', tarea:'Calibración y verificación de parámetros del equipo', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Inductor Magnético IM01', maquinas:['IM01'] },
+
+  // ─── SERRUCHO (S01) — Argencort ─────────────────────────────────────────────
+  { id:'P-119', tarea:'Verificar tensión y estado de la hoja de sierra', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-120', tarea:'Limpiar guías y bandeja colectora de virutas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-121', tarea:'Verificar nivel de refrigerante y flujo de la bomba', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-122', tarea:'Lubricar guías y tornillo de avance de la prensa', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-123', tarea:'Verificar presión hidráulica de mordaza (si aplica)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-124', tarea:'Reemplazar hoja de sierra (cuando se detecte desgaste)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-125', tarea:'Limpiar tanque de refrigerante', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-126', tarea:'Verificar estado de rodamientos de poleas y tensores', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Serrucho S01', maquinas:['S01'] },
+  { id:'P-127', tarea:'Cambiar aceite hidráulico', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Serrucho S01', maquinas:['S01'] },
+
+  // ─── GRABADORA NEUMÁTICA (GN01) — Trazarg ───────────────────────────────────
+  { id:'P-128', tarea:'Limpiar filtro de aire del compresor de alimentación', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-129', tarea:'Verificar presión de trabajo del sistema neumático', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-130', tarea:'Agregar aceite al lubricador de línea neumática', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-131', tarea:'Inspeccionar punta de grabado (desgaste o rotura)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-132', tarea:'Purgar agua del separador de línea neumática', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-133', tarea:'Verificar mangueras y conexiones neumáticas (pérdidas)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-134', tarea:'Limpiar y lubricar mecanismo oscilante del cabezal', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+  { id:'P-135', tarea:'Verificar estado general del cabezal y reponer partes gastadas', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Grabadora Neumática GN01', maquinas:['GN01'] },
+
+  // ─── COMPRESOR (CMP01) — Condor ─────────────────────────────────────────────
+  { id:'P-136', tarea:'Verificar nivel de aceite del compresor', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-137', tarea:'Purgar condensado del tanque acumulador', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-138', tarea:'Verificar presión de trabajo y válvula de seguridad', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-139', tarea:'Limpiar filtro de aspiración de aire', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-140', tarea:'Verificar tensión de la correa de transmisión', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-141', tarea:'Cambiar aceite del compresor', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-142', tarea:'Reemplazar filtro de aspiración', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-143', tarea:'Inspeccionar válvulas de admisión y descarga', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-144', tarea:'Verificar funcionamiento de válvula de seguridad (prueba de apertura)', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-145', tarea:'Reemplazar correa de transmisión y revisar poleas', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+  { id:'P-146', tarea:'Inspección técnica completa + prueba hidrostática del tanque', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Compresor CMP01', maquinas:['CMP01'] },
+
+  // ─── AUTOELEVADOR (AE01) — Toyota ───────────────────────────────────────────
+  { id:'P-147', tarea:'Inspección pre-operacional: frenos, dirección, luces, bocina', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-148', tarea:'Verificar nivel de aceite hidráulico y pérdidas', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-149', tarea:'Verificar presión de neumáticos (o estado de ruedas macizas)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-150', tarea:'Inspeccionar estado de horquillas (desgaste, fisuras, deformaciones)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-151', tarea:'Verificar nivel de electrolito de la batería (si es eléctrico)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-152', tarea:'Limpiar terminales de batería y verificar carga', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-153', tarea:'Lubricar cadenas del mástil y horquillas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-154', tarea:'Verificar tensión y desgaste de cadenas del mástil', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-155', tarea:'Inspeccionar sistema de frenos (regulación y desgaste)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-156', tarea:'Cambiar aceite hidráulico y reemplazar filtro', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-157', tarea:'Verificar mástil, cilindros de elevación y mangueras hidráulicas', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-158', tarea:'Medir espesor de horquillas con calibre (reemplazar si desgaste >10%)', frecuencia:'Semestral', responsable:'Técnico', dias:180, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-159', tarea:'Service completo + verificación de sistemas de seguridad', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+];
+
+// ══════════════════════════════════════════════
+// STATE
+// ══════════════════════════════════════════════
+let currentUser = null;
+let esLider = false;
+let esTecnico = false;
+let correctivos = [];
+let prevRegistros = [];
+let prevPlanificados = {};
+let currentCorId = null;
+let currentPrevId = null;
+let corFilterSelected = 'todos';
+
+// ══════════════════════════════════════════════
+// LOGIN
+// ══════════════════════════════════════════════
+function doLogin() {
+  const email = document.getElementById('loginEmail').value.trim().toLowerCase();
+  if (!email || !email.includes('@')) { showToast('⚠️','Ingresá un email válido'); return; }
+  currentUser = email;
+  esLider = LIDER_EMAILS.includes(email) || GERENTE_EMAILS.includes(email);
+  esTecnico = TECNICO_EMAILS.includes(email);
+  document.getElementById('userEmailDisplay').textContent = email;
+  document.getElementById('userAvatar').textContent = email[0].toUpperCase();
+  document.getElementById('topbarModule').textContent = esLider ? 'Mantenimiento · Lider' : 'Mantenimiento';
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('appShell').style.display = 'block';
+  preseleccionarMaquina();
+  loadData();
+}
+
+function preseleccionarMaquina() {
+  const asignadas = MAQUINAS_OPERARIO[currentUser];
+  if (!asignadas) return;
+  // Para selects: usar la primera máquina asignada
+  const primera = Array.isArray(asignadas) ? asignadas[0] : asignadas;
+  ['corMaquina','prevMaquina','prevPlanMaquina'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (sel) sel.value = primera;
   });
 }
 
-function notificarPlanificacion(row) {
-  const solicit  = row[2];
-  const maquina  = row[3];
-  const id       = row[0];
-  const fecha    = row[8];
-  const resp     = row[9];
-
-  const asunto = `📅 Trabajo planificado – ${id} · ${maquina}`;
-  const cuerpo = `
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-      <div style="background:#d97706;padding:24px;border-radius:8px 8px 0 0">
-        <h2 style="color:#fff;margin:0">📅 Trabajo Planificado</h2>
-        <p style="color:#fef3c7;margin:6px 0 0">${id} · ${maquina}</p>
-      </div>
-      <div style="background:#f8fafc;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 8px 8px">
-        <table style="width:100%;border-collapse:collapse;font-size:14px">
-          <tr><td style="padding:8px;color:#64748b;width:140px">ID</td><td style="padding:8px;font-weight:600">${id}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Máquina</td><td style="padding:8px">${maquina}</td></tr>
-          <tr><td style="padding:8px;color:#64748b">Fecha planificada</td><td style="padding:8px;font-weight:600;color:#d97706">${fecha}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Responsable</td><td style="padding:8px">${resp}</td></tr>
-        </table>
-        <p style="margin-top:24px;font-size:13px;color:#94a3b8;text-align:center">Sistema de Mantenimiento · PROSHALE</p>
-      </div>
-    </div>`;
-
-  if (solicit) GmailApp.sendEmail(solicit, asunto, '', { htmlBody: cuerpo });
+function showLogoutModal() {
+  document.getElementById('logoutEmail').textContent = `Sesión activa: ${currentUser}`;
+  document.getElementById('modalLogout').classList.add('open');
 }
 
-function notificarCierreCor(row) {
-  const solicit  = row[2];
-  const id       = row[0];
-  const maquina  = row[3];
-  const ejecutor = row[12];
-  const tareas   = row[13];
-  const fechaCierre = row[11];
+// ══════════════════════════════════════════════
+// LOAD DATA
+// ══════════════════════════════════════════════
+async function loadData() {
+  showLoading('Cargando datos...');
+  try {
+    const res = await fetch(API + '?action=getAll');
+    const data = await res.json();
+    correctivos = (data.correctivos || []).map(rowToCorObj);
+    prevRegistros = (data.preventivos || []).map(rowToPrevObj);
+    prevPlanificados = data.planificados || {};
+    // Cargar checks del calendario
+    if (data.checks) {
+      prevChecks = data.checks;
+    }
+  } catch(e) {
+    // offline mode — work with empty arrays
+  }
+  hideLoading();
+  renderCorrectivo();
+  renderPreventivo();
+  renderDash();
+}
 
-  const asunto = `✅ Trabajo completado – ${id} · ${maquina}`;
-  const cuerpo = `
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-      <div style="background:#059669;padding:24px;border-radius:8px 8px 0 0">
-        <h2 style="color:#fff;margin:0">✅ Trabajo Completado</h2>
-        <p style="color:#d1fae5;margin:6px 0 0">${id} · ${maquina}</p>
-      </div>
-      <div style="background:#f8fafc;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 8px 8px">
-        <table style="width:100%;border-collapse:collapse;font-size:14px">
-          <tr><td style="padding:8px;color:#64748b;width:140px">ID</td><td style="padding:8px;font-weight:600">${id}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Máquina</td><td style="padding:8px">${maquina}</td></tr>
-          <tr><td style="padding:8px;color:#64748b">Ejecutado por</td><td style="padding:8px">${ejecutor}</td></tr>
-          <tr style="background:#fff"><td style="padding:8px;color:#64748b">Fecha cierre</td><td style="padding:8px">${fechaCierre}</td></tr>
-        </table>
-        <div style="margin-top:16px;padding:16px;background:#fff;border-radius:6px;border-left:4px solid #059669">
-          <p style="margin:0;color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:0.5px">Tareas realizadas</p>
-          <p style="margin:8px 0 0;font-size:14px;white-space:pre-line">${tareas}</p>
+// ══════════════════════════════════════════════
+// DATA HELPERS
+// ══════════════════════════════════════════════
+const COR_COLS = ['ID','Fecha','Solicitante','Maquina','Problema','Sugerencia','Foto','Estado','FechaPlanificada','Responsable','Observaciones','FechaCierre','Ejecutor','TareasRealizadas','FotoCierre'];
+const PREV_COLS = ['ID','TareaID','Tarea','Maquina','FechaRealizacion','Ejecutor','Observaciones','Foto'];
+
+function rowToCorObj(row) {
+  const obj = {};
+  COR_COLS.forEach((c,i) => obj[c] = row[i] || '');
+  return obj;
+}
+function rowToPrevObj(row) {
+  const obj = {};
+  PREV_COLS.forEach((c,i) => obj[c] = row[i] || '');
+  return obj;
+}
+function genCorId() {
+  const ids = correctivos.map(c => c.ID).filter(id => id && id.startsWith('MC-'));
+  const max = ids.reduce((m,id) => { const n = parseInt(id.split('-')[1])||0; return n>m?n:m; }, 0);
+  return `MC-${String(max+1).padStart(2,'0')}`;
+}
+function genPrevId() {
+  const ids = prevRegistros.map(c => c.ID).filter(id => id && id.startsWith('MP-'));
+  const max = ids.reduce((m,id) => { const n = parseInt(id.split('-')[1])||0; return n>m?n:m; }, 0);
+  return `MP-${String(max+1).padStart(2,'0')}`;
+}
+function formatFecha(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'}); } catch { return iso; }
+}
+function estadoCorClass(e) {
+  if (e==='Pendiente') return 'pendiente';
+  if (e==='Planificado') return 'planificado';
+  if (e==='En Progreso') return 'progreso';
+  if (e==='Cerrado') return 'cerrado';
+  return 'pendiente';
+}
+function estadoCorBadge(e) {
+  if (e==='Pendiente') return 'badge-pendiente';
+  if (e==='Planificado') return 'badge-planificado';
+  if (e==='En Progreso') return 'badge-progreso';
+  if (e==='Cerrado') return 'badge-cerrado';
+  return 'badge-gray';
+}
+function freqClass(f) {
+  const m = {
+    'Diaria':'freq-daily','Semanal':'freq-weekly','Quincenal':'freq-fortnightly',
+    'Mensual':'freq-monthly','Trimestral':'freq-quarterly','Semestral':'freq-semiannually',
+    'Anual':'freq-annually','18 meses':'freq-18months'
+  };
+  return m[f] || 'freq-monthly';
+}
+
+// ══════════════════════════════════════════════
+// RENDER CORRECTIVO
+// ══════════════════════════════════════════════
+function setCorFilter(f, el) {
+  corFilterSelected = f;
+  document.querySelectorAll('#screenCorrectivo .filter-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  renderCorrectivo();
+}
+
+function renderCorrectivo() {
+  let data = [...correctivos];
+  const q = document.getElementById('corSearch')?.value.trim().toLowerCase() || '';
+  if (q) data = data.filter(c => [c.ID,c.Maquina,c.Problema,c.Estado,c.Solicitante].join(' ').toLowerCase().includes(q));
+  if (corFilterSelected !== 'todos') data = data.filter(c => c.Estado === corFilterSelected);
+  data.sort((a,b) => new Date(b.Fecha) - new Date(a.Fecha));
+  document.getElementById('corCount').textContent = `${data.length}`;
+  const list = document.getElementById('corList');
+  if (!data.length) {
+    list.innerHTML = `<div class="empty-state"><div class="empty-icon">🔧</div><div class="empty-title">Sin solicitudes${corFilterSelected!=='todos'?' con este filtro':''}</div></div>`;
+    return;
+  }
+  list.innerHTML = data.map(c => `
+    <div class="maint-card estado-${estadoCorClass(c.Estado)}" onclick="openDetalleCor('${c.ID}')">
+      <div class="card-top">
+        <div>
+          <div class="card-id">${c.ID}</div>
+          <div class="card-title">${c.Maquina || '—'}</div>
+          <div class="card-sub">${(c.Problema||'').substring(0,60)}${c.Problema&&c.Problema.length>60?'...':''}</div>
         </div>
-        <p style="margin-top:24px;font-size:13px;color:#94a3b8;text-align:center">Sistema de Mantenimiento · PROSHALE</p>
+        <span class="badge ${estadoCorBadge(c.Estado)}">${c.Estado}</span>
+      </div>
+      <div class="card-meta">
+        <span class="badge badge-gray">📅 ${formatFecha(c.Fecha)}</span>
+        <span class="badge badge-gray">👤 ${(c.Solicitante||'').split('@')[0]}</span>
+        ${c.FechaPlanificada ? `<span class="badge badge-planificado">🗓 ${formatFecha(c.FechaPlanificada)}</span>` : ''}
+      </div>
+    </div>`).join('');
+}
+
+// ══════════════════════════════════════════════
+// DETALLE CORRECTIVO
+// ══════════════════════════════════════════════
+function openDetalleCor(id) {
+  const c = correctivos.find(x => x.ID === id);
+  if (!c) return;
+  currentCorId = id;
+
+  let html = `
+    <div class="detail-hero">
+      <div class="detail-id">${c.ID}</div>
+      <div class="detail-title">${c.Maquina || '—'}</div>
+      <div style="margin-top:8px"><span class="badge ${estadoCorBadge(c.Estado)}">${c.Estado}</span></div>
+    </div>
+    <div class="detail-section">
+      <div class="detail-section-title">📋 Solicitud</div>
+      ${dr('Solicitante', (c.Solicitante||'').split('@')[0])}
+      ${dr('Fecha solicitud', formatFecha(c.Fecha))}
+      ${dr('Máquina', c.Maquina)}
+      <div class="detail-row"><span class="detail-key">Problema</span></div>
+      <p style="font-size:13px;padding:6px 0;line-height:1.6;color:var(--text)">${c.Problema||'—'}</p>
+      ${c.Sugerencia ? `<div class="detail-row"><span class="detail-key">Sugerencia</span></div><p style="font-size:13px;padding:6px 0;line-height:1.6;color:var(--text2)">${c.Sugerencia}</p>` : ''}
+    </div>
+    ${c.Foto ? `<div class="detail-section">
+      <div class="detail-section-title">📸 Evidencia del problema</div>
+      <img src="${c.Foto}" style="width:100%;border-radius:8px;margin-top:4px" onerror="this.style.display='none'">
+      <a href="${c.Foto}" target="_blank" style="display:block;text-align:center;margin-top:8px;color:var(--accent);font-size:13px;text-decoration:none">🔗 Abrir en Drive</a>
+    </div>` : ''}`;
+
+  if (c.Estado !== 'Pendiente' && c.FechaPlanificada) {
+    html += `<div class="detail-section">
+      <div class="detail-section-title">📅 Planificación</div>
+      ${dr('Fecha planificada', formatFecha(c.FechaPlanificada))}
+      ${dr('Responsable', c.Responsable)}
+      ${c.Observaciones ? `<div class="detail-row"><span class="detail-key">Observaciones</span></div><p style="font-size:13px;padding:6px 0;color:var(--text2)">${c.Observaciones}</p>` : ''}
+    </div>`;
+  }
+
+  if (c.Estado === 'Cerrado') {
+    html += `<div class="detail-section">
+      <div class="detail-section-title">✅ Trabajo realizado</div>
+      ${dr('Ejecutado por', c.Ejecutor)}
+      ${dr('Fecha cierre', formatFecha(c.FechaCierre))}
+      <div class="detail-row"><span class="detail-key">Tareas realizadas</span></div>
+      <p style="font-size:13px;padding:6px 0;line-height:1.6;color:var(--text)">${c.TareasRealizadas||'—'}</p>
+      ${c.FotoCierre ? `<img src="${c.FotoCierre}" style="width:100%;border-radius:8px;margin-top:8px" onerror="this.style.display='none'">` : ''}
+    </div>`;
+  }
+
+  // ACCIONES LIDER
+  if (esLider && c.Estado === 'Pendiente') {
+    html += `<div class="action-zone">
+      <div class="action-zone-title">📅 Planificar trabajo</div>
+      <div class="action-buttons">
+        <button class="btn btn-primary" onclick="abrirPlanificar('${c.ID}')">📅 Planificar fecha y responsable</button>
       </div>
     </div>`;
+  }
+  if (esLider && c.Estado === 'Planificado') {
+    html += `<div class="action-zone">
+      <div class="action-zone-title">🔧 Registrar trabajo</div>
+      <div class="action-buttons">
+        <button class="btn btn-warning" onclick="abrirCerrar('${c.ID}')">🔧 Registrar trabajo realizado</button>
+      </div>
+    </div>`;
+  }
 
-  if (solicit) GmailApp.sendEmail(solicit, asunto, '', { htmlBody: cuerpo });
+  html += '<div style="height:16px"></div>';
+  document.getElementById('detalleCorContent').innerHTML = html;
+  showScreen('screenDetalleCor');
 }
 
-function makeResponse(data) {
-  const output = ContentService.createTextOutput(JSON.stringify(data));
-  output.setMimeType(ContentService.MimeType.JSON);
-  return output;
+function dr(key, val) {
+  return `<div class="detail-row"><span class="detail-key">${key}</span><span class="detail-val">${val||'—'}</span></div>`;
 }
+
+// ══════════════════════════════════════════════
+// SUBMIT CORRECTIVO
+// ══════════════════════════════════════════════
+async function submitCorrectivo() {
+  const maquina = document.getElementById('corMaquina').value;
+  const problema = document.getElementById('corProblema').value.trim();
+  if (!maquina || !problema) { showToast('⚠️','Completá máquina y descripción del problema'); return; }
+
+  let fotoUrl = '';
+  const fotoFile = document.getElementById('corFoto').files[0];
+  if (fotoFile) { showLoading('Subiendo imagen...'); fotoUrl = await subirImagen(fotoFile,'correctivo'); }
+
+  showLoading('Enviando solicitud...');
+  const id = genCorId();
+  const now = new Date().toISOString();
+  const row = [id, now, currentUser, maquina, problema, document.getElementById('corSugerencia').value.trim(), fotoUrl, 'Pendiente','','','','','','',''];
+
+  const obj = rowToCorObj(row);
+  correctivos.unshift(obj);
+
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'addCorrectivo', data: row })
+    });
+    showToast('✅', `Solicitud ${id} enviada`);
+  } catch { showToast('⚠️','Guardado local. Sincronizará al reconectar.'); }
+
+  // reset
+  document.getElementById('corMaquina').value = '';
+  document.getElementById('corProblema').value = '';
+  document.getElementById('corSugerencia').value = '';
+  document.getElementById('corFotoPreview').src = '';
+  document.getElementById('corFotoPreview').style.display = 'none';
+  document.getElementById('corFoto').value = '';
+
+  hideLoading();
+  renderCorrectivo();
+  navTo('correctivo');
+}
+
+// ══════════════════════════════════════════════
+// PLANIFICAR CORRECTIVO
+// ══════════════════════════════════════════════
+function abrirPlanificar(id) {
+  currentCorId = id;
+  document.getElementById('planFecha').value = '';
+  document.getElementById('planResponsable').value = '';
+  document.getElementById('planObservaciones').value = '';
+  document.getElementById('modalPlanificar').classList.add('open');
+}
+
+async function confirmarPlanificar() {
+  const fecha = document.getElementById('planFecha').value;
+  const responsable = document.getElementById('planResponsable').value.trim();
+  if (!fecha || !responsable) { showToast('⚠️','Completá fecha y responsable'); return; }
+
+  showLoading('Guardando...');
+  document.getElementById('modalPlanificar').classList.remove('open');
+
+  const idx = correctivos.findIndex(c => c.ID === currentCorId);
+  if (idx === -1) { hideLoading(); return; }
+  correctivos[idx].Estado = 'Planificado';
+  correctivos[idx].FechaPlanificada = fecha;
+  correctivos[idx].Responsable = responsable;
+  correctivos[idx].Observaciones = document.getElementById('planObservaciones').value.trim();
+
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'updateCorrectivo', rowIndex: idx+2, data: COR_COLS.map(c => correctivos[idx][c]||''), notificarPlanificacion: true })
+    });
+    showToast('📅','Trabajo planificado correctamente');
+  } catch { showToast('⚠️','Guardado local.'); }
+
+  hideLoading();
+  renderCorrectivo();
+  openDetalleCor(currentCorId);
+}
+
+// ══════════════════════════════════════════════
+// CERRAR CORRECTIVO
+// ══════════════════════════════════════════════
+function abrirCerrar(id) {
+  currentCorId = id;
+  document.getElementById('cerrarEjecutor').value = '';
+  document.getElementById('cerrarTareas').value = '';
+  document.getElementById('cerrarFotoPreview').src = '';
+  document.getElementById('cerrarFotoPreview').style.display = 'none';
+  document.getElementById('cerrarFoto').value = '';
+  document.getElementById('modalCerrar').classList.add('open');
+}
+
+async function confirmarCerrar() {
+  const ejecutor = document.getElementById('cerrarEjecutor').value.trim();
+  const tareas = document.getElementById('cerrarTareas').value.trim();
+  if (!ejecutor || !tareas) { showToast('⚠️','Completá ejecutor y tareas realizadas'); return; }
+
+  let fotoUrl = '';
+  const fotoFile = document.getElementById('cerrarFoto').files[0];
+  if (fotoFile) { showLoading('Subiendo imagen...'); fotoUrl = await subirImagen(fotoFile,'cierre'); }
+
+  showLoading('Guardando...');
+  document.getElementById('modalCerrar').classList.remove('open');
+
+  const idx = correctivos.findIndex(c => c.ID === currentCorId);
+  if (idx === -1) { hideLoading(); return; }
+  correctivos[idx].Estado = 'Cerrado';
+  correctivos[idx].FechaCierre = new Date().toISOString();
+  correctivos[idx].Ejecutor = ejecutor;
+  correctivos[idx].TareasRealizadas = tareas;
+  correctivos[idx].FotoCierre = fotoUrl;
+
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'updateCorrectivo', rowIndex: idx+2, data: COR_COLS.map(c => correctivos[idx][c]||''), notificarCierre: true })
+    });
+    showToast('✅','Trabajo registrado y solicitud cerrada');
+  } catch { showToast('⚠️','Guardado local.'); }
+
+  hideLoading();
+  renderCorrectivo();
+  renderDash();
+  showScreen('screenCorrectivo');
+}
+
+// ══════════════════════════════════════════════
+// CALENDARIO PREVENTIVO
+// ══════════════════════════════════════════════
+let calView = 'semanal'; // 'semanal' | 'mensual'
+let calRef = new Date(); // fecha de referencia de navegación
+// checks: { 'tareaId_YYYYMMDD_maquina': { ts, user } }
+let prevChecks = {};
+
+function setCalView(v, el) {
+  calView = v;
+  document.querySelectorAll('#screenPreventivo .filter-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  renderPreventivo();
+}
+
+function navCal(dir) {
+  if (calView === 'semanal') {
+    calRef.setDate(calRef.getDate() + dir * 7);
+  } else {
+    calRef.setMonth(calRef.getMonth() + dir);
+  }
+  calRef = new Date(calRef);
+  renderPreventivo();
+}
+
+// Devuelve las máquinas que el usuario puede ver
+function misMaquinas() {
+  const asignadas = MAQUINAS_OPERARIO[currentUser];
+  if (asignadas) return Array.isArray(asignadas) ? asignadas : [asignadas];
+  if (esLider) return [...new Set(TAREAS_PREVENTIVAS.flatMap(t => t.maquinas||[]))];
+  return [];
+}
+
+// Devuelve true si la tarea corresponde a ese día de la semana / del mes
+function tareaEnDia(tarea, fecha) {
+  const dow = fecha.getDay(); // 0=dom, 1=lun...
+  const dom = fecha.getDate();
+  switch(tarea.frecuencia) {
+    case 'Diaria': return true;
+    case 'Semanal': return dow === 1; // lunes
+    case 'Quincenal': return dow === 1 && dom <= 15; // 1er lunes de cada quincena
+    case 'Mensual': return dom === 1;
+    case 'Trimestral': return dom === 1 && [1,4,7,10].includes(fecha.getMonth()+1);
+    case 'Semestral': return dom === 1 && [1,7].includes(fecha.getMonth()+1);
+    case 'Anual': return dom === 1 && fecha.getMonth() === 0;
+    case '18 meses': return dom === 1 && fecha.getMonth() === 0 && fecha.getFullYear() % 2 === 0;
+    default: return false;
+  }
+}
+
+function checkKey(tareaId, fecha, maquina) {
+  const d = dateStr(fecha);
+  return `${tareaId}_${d}_${maquina}`;
+}
+function dateStr(d) {
+  return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+}
+function fmtDia(d) {
+  const dias = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
+  return `${dias[d.getDay()]} ${d.getDate()}`;
+}
+function fmtMes(d) {
+  const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  return `${meses[d.getMonth()]} ${d.getFullYear()}`;
+}
+function esHoy(d) {
+  const h = new Date();
+  return d.getDate()===h.getDate() && d.getMonth()===h.getMonth() && d.getFullYear()===h.getFullYear();
+}
+
+function renderPreventivo() {
+  // Alertas vencidas
+  const maquinas = misMaquinas();
+  const hoy = new Date();
+  const tareasMias = TAREAS_PREVENTIVAS.filter(t => (t.maquinas||[]).some(m => maquinas.includes(m)));
+
+  const alertasDiv = document.getElementById('prevAlerts');
+  const vencidas = tareasMias.filter(t => {
+    const dias = diasParaProximo(t);
+    return dias !== null && dias <= 3;
+  });
+  alertasDiv.innerHTML = vencidas.length
+    ? vencidas.slice(0,3).map(t => {
+        const d = diasParaProximo(t);
+        return `<div class="alerta-banner" style="margin-bottom:4px">
+          <span style="font-size:18px">⚠️</span>
+          <span class="alerta-banner-text" style="font-size:12px">${t.tarea.substring(0,45)}${t.tarea.length>45?'...':''} — ${d<=0?'VENCIDA':d===1?'vence mañana':`vence en ${d} días`}</span>
+        </div>`;
+      }).join('')
+    : '';
+
+  if (calView === 'semanal') renderCalSemanal(tareasMias, maquinas);
+  else renderCalMensual(tareasMias, maquinas);
+}
+
+function renderCalSemanal(tareasMias, maquinas) {
+  // Semana que contiene calRef
+  const lunes = new Date(calRef);
+  const dow = calRef.getDay() || 7; // 1=lun..7=dom
+  lunes.setDate(calRef.getDate() - dow + 1);
+
+  const dias = Array.from({length:7}, (_,i) => {
+    const d = new Date(lunes);
+    d.setDate(lunes.getDate()+i);
+    return d;
+  });
+
+  document.getElementById('calTitle').textContent =
+    `${fmtDia(dias[0])} – ${fmtDia(dias[6])} · ${fmtMes(dias[0])}`;
+
+  // Para cada día, tareas que aplican x máquina asignada
+  const colWidth = Math.max(140, Math.floor((window.innerWidth - 32) / 7));
+
+  let html = `<div class="cal-grid" style="grid-template-columns:repeat(7,${colWidth}px);width:${colWidth*7}px">`;
+  // Encabezados
+  html += `<div class="cal-head-row" style="grid-column:1/-1;display:grid;grid-template-columns:repeat(7,${colWidth}px)">`;
+  dias.forEach(d => {
+    const h = esHoy(d);
+    html += `<div class="cal-head-cell${h?' hoy':''}">
+      ${['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'][d.getDay()]}
+      <br><span style="font-size:15px;font-weight:700">${d.getDate()}</span>
+    </div>`;
+  });
+  html += '</div>';
+
+  // Columnas de tareas
+  html += `<div style="display:grid;grid-template-columns:repeat(7,${colWidth}px);grid-column:1/-1">`;
+  dias.forEach(d => {
+    const finde = d.getDay()===0 || d.getDay()===6;
+    const hoy = esHoy(d);
+    html += `<div class="cal-day-col${hoy?' hoy':''}${finde?' finde':''}">`;
+
+    // Tareas del día para las máquinas del usuario
+    let hayTareas = false;
+    maquinas.forEach(maquina => {
+      const tareasDelDia = tareasMias.filter(t =>
+        (t.maquinas||[]).includes(maquina) && tareaEnDia(t, d)
+      );
+      tareasDelDia.forEach(t => {
+        hayTareas = true;
+        const key = checkKey(t.id, d, maquina);
+        const tareaEsc = t.tarea.replace(/'/g,"\\'").replace(/"/g,'&quot;');
+        const check = prevChecks[key];
+        const done = !!check;
+        const conObs = done && check.obs;
+        const mcId = conObs && check.mcId ? check.mcId : null;
+
+        const taskClass = done ? (conObs ? ' done-obs' : ' done') : '';
+        html += `<div class="cal-task${taskClass}">
+          <div style="display:flex;align-items:flex-start;gap:4px;width:100%">
+            <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0">
+              <div class="cal-checkbox" onclick="toggleCheck('${key}','${t.id}','${maquina}','${dateStr(d)}','${tareaEsc}')"><span class="cal-check-icon">✓</span></div>
+              ${!done ? `<div onclick="reportarProblema('${maquina}','${tareaEsc}','${key}','${t.id}','${dateStr(d)}')" title="Reportar problema" style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;border-radius:4px;background:rgba(255,107,107,0.15);border:1px solid rgba(255,107,107,0.3)">⚠️</div>` : ''}
+            </div>
+            <div style="flex:1;min-width:0">
+              <div class="cal-task-text" onclick="toggleCheck('${key}','${t.id}','${maquina}','${dateStr(d)}','${tareaEsc}')">${t.tarea}</div>
+              ${mcId ? `<div style="font-size:9px;font-weight:700;color:var(--amber);margin-top:3px">🔧 ${mcId}</div>` : ''}
+            </div>
+            <span class="cal-task-freq ${freqClass(t.frecuencia)}" style="font-size:8px;padding:1px 4px;flex-shrink:0">${t.frecuencia.substring(0,3)}</span>
+          </div>
+        </div>`;
+      });
+    });
+
+    if (!hayTareas) html += `<div class="cal-empty">—</div>`;
+    html += '</div>';
+  });
+  html += '</div></div>';
+
+  document.getElementById('calContainer').innerHTML = html;
+}
+
+function renderCalMensual(tareasMias, maquinas) {
+  const year = calRef.getFullYear();
+  const month = calRef.getMonth();
+  document.getElementById('calTitle').textContent = fmtMes(calRef);
+
+  const primerDia = new Date(year, month, 1);
+  const ultimoDia = new Date(year, month+1, 0);
+
+  // Empezar desde el lunes anterior al primer día del mes
+  const startDow = primerDia.getDay() || 7;
+  const start = new Date(primerDia);
+  start.setDate(primerDia.getDate() - startDow + 1);
+
+  // Generar todas las celdas hasta cubrir el mes completo en semanas
+  const dias = [];
+  const cur = new Date(start);
+  while (cur <= ultimoDia || dias.length % 7 !== 0) {
+    dias.push(new Date(cur));
+    cur.setDate(cur.getDate()+1);
+  }
+
+  const nombres = ['L','M','X','J','V','S','D'];
+  let html = `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-bottom:8px">`;
+  nombres.forEach(n => html += `<div style="text-align:center;font-size:10px;font-weight:700;color:rgba(255,255,255,0.5);padding:4px">${n}</div>`);
+  html += '</div>';
+  html += `<div class="cal-month-grid">`;
+
+  dias.forEach(d => {
+    const enMes = d.getMonth() === month;
+    const finde = d.getDay()===0 || d.getDay()===6;
+    const hoy = esHoy(d);
+
+    // Contar tareas y checks del día
+    let total = 0, done = 0;
+    maquinas.forEach(maquina => {
+      const tareasDelDia = tareasMias.filter(t => (t.maquinas||[]).includes(maquina) && tareaEnDia(t, d));
+      total += tareasDelDia.length;
+      tareasDelDia.forEach(t => { if (prevChecks[checkKey(t.id, d, maquina)]) done++; });
+    });
+
+    html += `<div class="cal-month-day${hoy?' hoy':''}${finde?' finde':''}${!enMes?' otro-mes':''}"
+      onclick="irADia(${d.getFullYear()},${d.getMonth()},${d.getDate()})">
+      <div class="cal-month-num${hoy?' hoy-num':''}">${d.getDate()}</div>`;
+
+    if (total > 0) {
+      const pct = Math.round(done/total*100);
+      const cls = pct === 100 ? 'done' : d < new Date() && pct < 100 ? 'overdue' : 'pending';
+      html += `<div class="cal-month-pill ${cls}">${done}/${total} ✓</div>`;
+    }
+    html += '</div>';
+  });
+
+  html += '</div>';
+  document.getElementById('calContainer').innerHTML = html;
+}
+
+function irADia(y, m, d) {
+  calRef = new Date(y, m, d);
+  setCalView('semanal', document.getElementById('viewSemanal'));
+  document.getElementById('viewMensual').classList.remove('active');
+}
+
+// Reportar problema desde una tarea preventiva
+let pendingReporte = null;
+
+function reportarProblema(maquina, tarea, key, tareaId, fechaStr) {
+  pendingReporte = { maquina, tarea, key, tareaId, fechaStr };
+  document.getElementById('reporteDescripcion').value = '';
+  document.getElementById('reporteMaquina').textContent = maquina;
+  document.getElementById('reporteTarea').textContent = tarea.length > 60 ? tarea.substring(0,60)+'...' : tarea;
+  document.getElementById('modalReporte').classList.add('open');
+}
+
+async function confirmarReporte() {
+  const desc = document.getElementById('reporteDescripcion').value.trim();
+  if (!desc) { showToast('⚠️','Describí el problema antes de confirmar'); return; }
+
+  document.getElementById('modalReporte').classList.remove('open');
+
+  const { maquina, tarea, key, tareaId, fechaStr } = pendingReporte;
+
+  // Generar el ID del correctivo ya
+  const mcId = genCorId();
+
+  // 1. Tildar la tarea con observación y vincular el MC
+  const now = new Date();
+  prevChecks[key] = { ts: now.toISOString(), user: currentUser, obs: desc, mcId };
+
+  // Crear el correctivo en memoria para que genCorId() lo cuente bien
+  const row = [mcId, now.toISOString(), currentUser, maquina,
+    `Problema detectado durante mantenimiento preventivo\nTarea: ${tarea}\n\nProblema: ${desc}`,
+    '', '', 'Pendiente','','','','','','',''];
+  correctivos.unshift(rowToCorObj(row));
+
+  renderPreventivo();
+
+  try {
+    // Guardar check con el MC vinculado
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'checkPreventivo',
+        key, tareaId, tareaNombre: tarea, maquina,
+        fecha: fechaStr, ts: now.toISOString(),
+        user: currentUser, observacion: desc, mcId
+      })
+    });
+    // Guardar el correctivo
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'addCorrectivo', data: row })
+    });
+  } catch(e) {}
+
+  // 2. Pre-cargar el formulario con el ID ya asignado (para foto y envío final)
+  document.getElementById('corMaquina').value = maquina;
+  document.getElementById('corProblema').value =
+    `Problema detectado durante mantenimiento preventivo\nTarea: ${tarea}\n\nProblema: ${desc}`;
+  document.getElementById('corSugerencia').value = '';
+  document.getElementById('corFotoPreview').src = '';
+  document.getElementById('corFotoPreview').style.display = 'none';
+  document.getElementById('corFoto').value = '';
+
+  navTo('correctivo');
+  showScreen('screenNuevaCor');
+  showToast('✅', `Tarea registrada · Correctivo ${mcId} generado`);
+}
+
+// Toggle check de tarea
+async function toggleCheck(key, tareaId, maquina, fechaStr, tareaNombre) {
+  if (prevChecks[key]) {
+    // Ya está tildado — no deshacer (trazabilidad)
+    showToast('ℹ️','Tarea ya registrada. No se puede deshacer.');
+    return;
+  }
+
+  const now = new Date();
+  prevChecks[key] = { ts: now.toISOString(), user: currentUser };
+
+  // Actualizar UI inmediatamente
+  renderPreventivo();
+
+  // Guardar en sheet
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'checkPreventivo',
+        key,
+        tareaId,
+        tareaNombre,
+        maquina,
+        fecha: fechaStr,
+        ts: now.toISOString(),
+        user: currentUser
+      })
+    });
+  } catch(e) {
+    // guardado local OK
+  }
+  showToast('✅', `${tareaNombre.substring(0,30)}... registrada`);
+}
+
+function diasParaProximo(tarea) {
+  const registros = prevRegistros.filter(r => r.TareaID === tarea.id);
+  if (!registros.length) return null;
+  const ultima = registros.sort((a,b) => new Date(b.FechaRealizacion) - new Date(a.FechaRealizacion))[0];
+  const proxima = new Date(ultima.FechaRealizacion);
+  proxima.setDate(proxima.getDate() + tarea.dias);
+  return Math.ceil((proxima - new Date()) / 86400000);
+}
+
+function ultimaRealizacion(tareaId) {
+  const registros = prevRegistros.filter(r => r.TareaID === tareaId);
+  if (!registros.length) return null;
+  return registros.sort((a,b) => new Date(b.FechaRealizacion) - new Date(a.FechaRealizacion))[0];
+}
+
+// ══════════════════════════════════════════════
+// DETALLE PREVENTIVO
+// ══════════════════════════════════════════════
+function openDetallePrev(id) {
+  const t = TAREAS_PREVENTIVAS.find(x => x.id === id);
+  if (!t) return;
+  currentPrevId = id;
+
+  const registros = prevRegistros.filter(r => r.TareaID === id).sort((a,b) => new Date(b.FechaRealizacion) - new Date(a.FechaRealizacion));
+  const ultima = registros[0] || null;
+  const dias = diasParaProximo(t);
+  const planificado = prevPlanificados[id];
+
+  let html = `
+    <div class="detail-hero">
+      <div class="detail-id">${t.id}</div>
+      <div class="detail-title" style="font-size:17px;line-height:1.4">${t.tarea}</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <span class="prev-task-freq ${freqClass(t.frecuencia)}">${t.frecuencia}</span>
+        <span class="badge badge-gray">👤 ${t.responsable}</span>
+        ${dias !== null ? `<span class="badge ${dias<=0?'badge-vencido':dias<=7?'badge-proximo':'badge-cerrado'}">${dias<=0?'⚠️ VENCIDA':'⏱ '+dias+' días'}</span>` : ''}
+      </div>
+    </div>
+    <div class="detail-section">
+      <div class="detail-section-title">📊 Estado</div>
+      ${dr('Frecuencia', t.frecuencia)}
+      ${dr('Responsable', t.responsable)}
+      ${ultima ? dr('Última realización', formatFecha(ultima.FechaRealizacion)) : dr('Última realización', 'Sin registro')}
+      ${ultima ? dr('Realizado por', ultima.Ejecutor) : ''}
+      ${planificado ? dr('Fecha planificada', formatFecha(planificado.fecha)) : ''}
+    </div>`;
+
+  // Historial
+  if (registros.length) {
+    html += `<div class="detail-section">
+      <div class="detail-section-title">📋 Historial de realizaciones</div>
+      ${registros.slice(0,5).map(r => `
+        <div class="detail-row">
+          <span class="detail-key">${formatFecha(r.FechaRealizacion)}</span>
+          <span class="detail-val">${r.Ejecutor} · ${r.Maquina}</span>
+        </div>
+        ${r.Observaciones ? `<p style="font-size:12px;color:rgba(255,255,255,0.5);padding:4px 0 8px">${r.Observaciones}</p>` : ''}
+      `).join('')}
+    </div>`;
+  }
+
+  // ACCIONES
+  if (esLider) {
+    html += `<div class="action-zone">
+      <div class="action-zone-title">⚙️ Acciones</div>
+      <div class="action-buttons">
+        <button class="btn btn-success" onclick="abrirRegistrarPrev('${t.id}','${t.tarea}')">✅ Registrar realización</button>
+        <button class="btn btn-primary" onclick="abrirPlanificarPrev('${t.id}')">📅 Planificar fecha</button>
+      </div>
+    </div>`;
+  } else {
+    html += `<div class="action-zone">
+      <div class="action-zone-title">⚙️ Acciones</div>
+      <div class="action-buttons">
+        <button class="btn btn-success" onclick="abrirRegistrarPrev('${t.id}','${t.tarea}')">✅ Registrar realización</button>
+      </div>
+    </div>`;
+  }
+
+  html += '<div style="height:16px"></div>';
+  document.getElementById('detallePrevContent').innerHTML = html;
+  showScreen('screenDetallePrev');
+}
+
+// ══════════════════════════════════════════════
+// REGISTRAR PREVENTIVO
+// ══════════════════════════════════════════════
+function abrirRegistrarPrev(id, tarea) {
+  currentPrevId = id;
+  document.getElementById('prevModalTitle').textContent = tarea.length > 40 ? tarea.substring(0,40)+'...' : tarea;
+  const asignadas = MAQUINAS_OPERARIO[currentUser];
+  const primera = asignadas ? (Array.isArray(asignadas) ? asignadas[0] : asignadas) : '';
+  document.getElementById('prevMaquina').value = primera;
+  document.getElementById('prevFechaReal').value = new Date().toISOString().split('T')[0];
+  document.getElementById('prevEjecutor').value = '';
+  document.getElementById('prevObservaciones').value = '';
+  document.getElementById('prevFotoPreview').src = '';
+  document.getElementById('prevFotoPreview').style.display = 'none';
+  document.getElementById('prevFoto').value = '';
+  document.getElementById('modalRegistrarPrev').classList.add('open');
+}
+
+async function confirmarRegistrarPrev() {
+  const maquina = document.getElementById('prevMaquina').value;
+  const fecha = document.getElementById('prevFechaReal').value;
+  const ejecutor = document.getElementById('prevEjecutor').value.trim();
+  if (!maquina || !fecha || !ejecutor) { showToast('⚠️','Completá todos los campos obligatorios'); return; }
+
+  let fotoUrl = '';
+  const fotoFile = document.getElementById('prevFoto').files[0];
+  if (fotoFile) { showLoading('Subiendo imagen...'); fotoUrl = await subirImagen(fotoFile,'preventivo'); }
+
+  showLoading('Guardando...');
+  document.getElementById('modalRegistrarPrev').classList.remove('open');
+
+  const tarea = TAREAS_PREVENTIVAS.find(t => t.id === currentPrevId);
+  const id = genPrevId();
+  const row = [id, currentPrevId, tarea?.tarea||'', maquina, fecha, ejecutor, document.getElementById('prevObservaciones').value.trim(), fotoUrl];
+  const obj = rowToPrevObj(row);
+  prevRegistros.push(obj);
+
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'addPreventivo', data: row })
+    });
+    showToast('✅', `Mantenimiento ${id} registrado`);
+  } catch { showToast('⚠️','Guardado local.'); }
+
+  hideLoading();
+  renderPreventivo();
+  renderDash();
+  if (currentPrevId) openDetallePrev(currentPrevId);
+}
+
+// ══════════════════════════════════════════════
+// PLANIFICAR PREVENTIVO
+// ══════════════════════════════════════════════
+function abrirPlanificarPrev(id) {
+  currentPrevId = id;
+  document.getElementById('prevPlanMaquina').value = '';
+  document.getElementById('prevPlanFecha').value = '';
+  document.getElementById('modalPlanificarPrev').classList.add('open');
+}
+
+async function confirmarPlanificarPrev() {
+  const maquina = document.getElementById('prevPlanMaquina').value;
+  const fecha = document.getElementById('prevPlanFecha').value;
+  if (!maquina || !fecha) { showToast('⚠️','Seleccioná máquina y fecha'); return; }
+
+  showLoading('Guardando...');
+  document.getElementById('modalPlanificarPrev').classList.remove('open');
+
+  prevPlanificados[currentPrevId] = { maquina, fecha };
+
+  try {
+    await fetch(API, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'planificarPreventivo', tareaId: currentPrevId, maquina, fecha })
+    });
+    showToast('📅','Fecha planificada');
+  } catch { showToast('⚠️','Guardado local.'); }
+
+  hideLoading();
+  openDetallePrev(currentPrevId);
+}
+
+// ══════════════════════════════════════════════
+// DASHBOARD
+// ══════════════════════════════════════════════
+function renderDash() {
+  const total = correctivos.length;
+  const pendientes = correctivos.filter(c => c.Estado === 'Pendiente').length;
+  const planificados = correctivos.filter(c => c.Estado === 'Planificado').length;
+  const cerrados = correctivos.filter(c => c.Estado === 'Cerrado').length;
+  const maquinasDash = misMaquinas();
+  const tareasDash = TAREAS_PREVENTIVAS.filter(t => (t.maquinas||[]).some(m => maquinasDash.includes(m)));
+  const alertas = tareasDash.filter(t => { const d = diasParaProximo(t); return d !== null && d <= 3; }).length;
+
+  document.getElementById('dashKPIs').innerHTML = `
+    <div class="kpi-card"><div class="kpi-label">Correctivos total</div><div class="kpi-value" style="color:var(--accent)">${total}</div><div class="kpi-sub">solicitudes</div></div>
+    <div class="kpi-card"><div class="kpi-label">Pendientes</div><div class="kpi-value" style="color:${pendientes>0?'var(--amber)':'var(--green)'}">${pendientes}</div><div class="kpi-sub">sin planificar</div></div>
+    <div class="kpi-card"><div class="kpi-label">Planificados</div><div class="kpi-value" style="color:var(--amber)">${planificados}</div><div class="kpi-sub">en agenda</div></div>
+    <div class="kpi-card"><div class="kpi-label">Cerrados</div><div class="kpi-value" style="color:var(--green)">${cerrados}</div><div class="kpi-sub">resueltos</div></div>
+    <div class="kpi-card"><div class="kpi-label">Alertas prev.</div><div class="kpi-value" style="color:${alertas>0?'var(--red)':'var(--green)'}">${alertas}</div><div class="kpi-sub">tareas vencidas o próximas</div></div>
+    <div class="kpi-card"><div class="kpi-label">Reg. preventivos</div><div class="kpi-value" style="color:var(--accent)">${prevRegistros.length}</div><div class="kpi-sub">realizaciones</div></div>
+  `;
+
+  // Top máquinas con más correctivos
+  const maqMap = {};
+  correctivos.forEach(c => { if(c.Maquina) maqMap[c.Maquina] = (maqMap[c.Maquina]||0)+1; });
+  const topMaq = Object.entries(maqMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const maxM = topMaq[0]?.[1]||1;
+
+  document.getElementById('dashCharts').innerHTML = topMaq.length ? `
+    <div style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);border-radius:var(--radius);padding:16px;margin-bottom:12px">
+      <div style="font-size:13px;font-weight:600;color:rgba(255,255,255,0.65);margin-bottom:14px">Correctivos por máquina</div>
+      ${topMaq.map(([m,c]) => `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+        <span style="font-size:12px;color:rgba(255,255,255,0.65);width:60px;flex-shrink:0">${m}</span>
+        <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:4px;height:8px;overflow:hidden"><div style="width:${Math.round(c/maxM*100)}%;height:100%;background:var(--accent);border-radius:4px"></div></div>
+        <span style="font-size:12px;font-family:'DM Mono',monospace;color:rgba(255,255,255,0.55);width:20px;text-align:right">${c}</span>
+      </div>`).join('')}
+    </div>` : '';
+}
+
+// ══════════════════════════════════════════════
+// NAV
+// ══════════════════════════════════════════════
+function navTo(tab) {
+  const map = { correctivo:'screenCorrectivo', preventivo:'screenPreventivo', dash:'screenDash' };
+  showScreen(map[tab]);
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.getElementById('nav-'+tab).classList.add('active');
+  document.getElementById('fabNueva').style.display = tab === 'correctivo' ? 'flex' : 'none';
+  document.getElementById('topbarModule').textContent = {
+    correctivo:'Correctivo', preventivo:'Preventivo', dash:'Dashboard'
+  }[tab] || 'Mantenimiento';
+}
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo(0,0);
+}
+
+// ══════════════════════════════════════════════
+// UTILS
+// ══════════════════════════════════════════════
+function previewImg(inputId, previewId) {
+  const file = document.getElementById(inputId).files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = document.getElementById(previewId);
+    img.src = e.target.result;
+    img.style.display = 'block';
+  };
+  reader.readAsDataURL(file);
+}
+
+async function subirImagen(file, prefix) {
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = async e => {
+      const base64 = e.target.result.split(',')[1];
+      const filename = `MANT_${prefix}_${Date.now()}.${file.name.split('.').pop()}`;
+      try {
+        const res = await fetch(API, { method:'POST', body: JSON.stringify({ action:'uploadImage', base64, mimeType:file.type, filename }) });
+        const data = await res.json();
+        resolve(data.url || '');
+      } catch { resolve(''); }
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function showLoading(txt) {
+  document.getElementById('loadingText').textContent = txt||'Cargando...';
+  document.getElementById('loadingOverlay').classList.add('show');
+}
+function hideLoading() { document.getElementById('loadingOverlay').classList.remove('show'); }
+
+let toastTimer;
+function showToast(icon, text) {
+  clearTimeout(toastTimer);
+  document.getElementById('toastIcon').textContent = icon;
+  document.getElementById('toastText').textContent = text;
+  const t = document.getElementById('toast');
+  t.classList.add('show');
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+// Cerrar modales al tocar overlay
+document.querySelectorAll('.modal-overlay').forEach(m => {
+  m.addEventListener('click', e => { if(e.target===m) m.classList.remove('open'); });
+});
+
+// Ocultar FAB en preventivo/crono/dash al cargar
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('fabNueva').style.display = 'flex';
+});
+</script>
+</body>
+</html>
