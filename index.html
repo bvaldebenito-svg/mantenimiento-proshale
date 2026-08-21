@@ -306,7 +306,7 @@ body {
 /* MODAL */
 .modal-overlay { display: none; position: fixed; inset: 0; z-index: 200; background: rgba(10,25,60,0.8); backdrop-filter: blur(4px); align-items: flex-end; }
 .modal-overlay.open { display: flex; }
-.modal-sheet { background: #1a3a6b; border-radius: 20px 20px 0 0; padding: 20px 20px 36px; width: 100%; border-top: 1px solid rgba(255,255,255,0.15); animation: slideUp 0.25s cubic-bezier(.4,0,.2,1); }
+.modal-sheet { background: #1a3a6b; border-radius: 20px 20px 0 0; padding: 20px 20px 36px; width: 100%; border-top: 1px solid rgba(255,255,255,0.15); animation: slideUp 0.25s cubic-bezier(.4,0,.2,1); max-height: 90vh; overflow-y: auto; }
 @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
 .modal-handle { width: 36px; height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px; margin: 0 auto 16px; }
 .modal-title { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
