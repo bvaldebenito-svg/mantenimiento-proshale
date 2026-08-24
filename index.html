@@ -683,7 +683,7 @@ const MAQUINAS_OPERARIO = {
   'dbarrera@proshale.us':     ['VMC01'],
   'bvaldebenito@proshale.us': ['GN01'],
   'gcorvalan@proshale.us':    ['FS01','S01'],
-  'jfaria@proshale.us':       ['TP01','FC01'],
+  'jfaria@proshale.us':       ['TP01','FC01','R01'],
   'mfall@proshale.us':        ['DR01'],
   'dgarcia@proshale.us':      ['R01','AE01'],
   'jgirini@proshale.us':      ['IM01','CMP01'],
@@ -748,13 +748,11 @@ const TAREAS_PREVENTIVAS = [
   { id:'P-048', tarea:'Reajustar y verificar cableado del panel eléctrico', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Centro de mecanizado VMC', maquinas:['VMC01'] },
 
   // ─── TORNO PARALELO (TP01) — Yunnan CY PML660x2000 ─────────────────────────
-  { id:'P-049', tarea:'Verificar nivel de aceite del cabezal (headstock)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-050', tarea:'Lubricar carros longitudinal y transversal (oileras)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-051', tarea:'Limpiar guías de bancada y remover virutas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-052', tarea:'Verificar nivel de aceite de la caja Norton (avances)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-053', tarea:'Verificar tensión de correas del motor principal', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-054', tarea:'Lubricar tornillo del cabezal móvil (contrapunto)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
-  { id:'P-055', tarea:'Cambiar aceite del cabezal (headstock)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-056', tarea:'Verificar y ajustar cuñas de las guías (gib strips)', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-057', tarea:'Inspeccionar huelgos del chuck y mordazas', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
   { id:'P-058', tarea:'Verificar backlash del tornillo del carro transversal', frecuencia:'Trimestral', responsable:'Técnico', dias:90, categoria:'Torno Paralelo TP01', maquinas:['TP01'] },
@@ -784,7 +782,6 @@ const TAREAS_PREVENTIVAS = [
   { id:'P-078', tarea:'Verificar nivel de aceite del cabezal de fresado', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
   { id:'P-079', tarea:'Limpiar mesa, ranuras en T y remover virutas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
   { id:'P-080', tarea:'Lubricar guías de la mesa (longitudinal y transversal)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
-  { id:'P-081', tarea:'Verificar ajuste de la cabeza universal (si aplica)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
   { id:'P-082', tarea:'Verificar tensión de correas del motor de avance', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
   { id:'P-083', tarea:'Cambiar aceite del cabezal de fresado', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
   { id:'P-084', tarea:'Verificar y ajustar cuñas de las guías', frecuencia:'Mensual', responsable:'Técnico', dias:30, categoria:'Fresa Convencional FC01', maquinas:['FC01'] },
@@ -864,10 +861,10 @@ const TAREAS_PREVENTIVAS = [
   { id:'P-146', tarea:'Inspección técnica completa + prueba hidrostática del tanque', frecuencia:'Anual', responsable:'Técnico', dias:365, categoria:'Compresor CMP01', maquinas:['CMP01'] },
 
   // ─── AUTOELEVADOR (AE01) — Toyota ───────────────────────────────────────────
-  { id:'P-147', tarea:'Inspección pre-operacional: frenos, dirección, luces, bocina', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
-  { id:'P-148', tarea:'Verificar nivel de aceite hidráulico y pérdidas', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
-  { id:'P-149', tarea:'Verificar presión de neumáticos (o estado de ruedas macizas)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
-  { id:'P-150', tarea:'Inspeccionar estado de horquillas (desgaste, fisuras, deformaciones)', frecuencia:'Diaria', responsable:'Operario', dias:1, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-147', tarea:'Inspección pre-operacional: frenos, dirección, luces, bocina', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-148', tarea:'Verificar nivel de aceite hidráulico y pérdidas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-149', tarea:'Verificar presión de neumáticos (o estado de ruedas macizas)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
+  { id:'P-150', tarea:'Inspeccionar estado de horquillas (desgaste, fisuras, deformaciones)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
   { id:'P-151', tarea:'Verificar nivel de electrolito de la batería (si es eléctrico)', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
   { id:'P-152', tarea:'Limpiar terminales de batería y verificar carga', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
   { id:'P-153', tarea:'Lubricar cadenas del mástil y horquillas', frecuencia:'Semanal', responsable:'Operario', dias:7, categoria:'Autoelevador AE01', maquinas:['AE01'] },
@@ -1420,10 +1417,11 @@ function renderCalSemanal(tareasMias, maquinas) {
               <div class="cal-checkbox" onclick="toggleCheck('${key}','${t.id}','${maquina}','${dateStr(d)}','${tareaEsc}')"><span class="cal-check-icon">✓</span></div>
               ${!done ? `<div onclick="reportarProblema('${maquina}','${tareaEsc}','${key}','${t.id}','${dateStr(d)}')" title="Reportar problema" style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;border-radius:4px;background:rgba(255,107,107,0.15);border:1px solid rgba(255,107,107,0.3)">⚠️</div>` : ''}
             </div>
-            <div style="flex:1;min-width:0">
-              <div class="cal-task-text" onclick="toggleCheck('${key}','${t.id}','${maquina}','${dateStr(d)}','${tareaEsc}')">${t.tarea}</div>
-              ${mcId ? `<div style="font-size:9px;font-weight:700;color:var(--amber);margin-top:3px">🔧 ${mcId}</div>` : ''}
-            </div>
+              <div style="flex:1;min-width:0">
+              <div style="font-size:9px;font-weight:700;color:var(--accent);margin-bottom:2px;letter-spacing:0.3px">${maquina}</div>
+                <div class="cal-task-text" onclick="toggleCheck('${key}','${t.id}','${maquina}','${dateStr(d)}','${tareaEsc}')">${t.tarea}</div>
+                ${mcId ? `<div style="font-size:9px;font-weight:700;color:var(--amber);margin-top:3px">🔧 ${mcId}</div>` : ''}
+              </div>
             <span class="cal-task-freq ${freqClass(t.frecuencia)}" style="font-size:8px;padding:1px 4px;flex-shrink:0">${t.frecuencia.substring(0,3)}</span>
           </div>
         </div>`;
